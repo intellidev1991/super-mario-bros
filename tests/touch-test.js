@@ -63,16 +63,54 @@ const shootBtn = document.getElementById('touch-shoot-btn');
 assert('touch module wired up to the DOM', !!ui && !!dpad && !!btnUp && !!btnDown && !!btnLeft && !!btnRight && !!jumpBtn && !!shootBtn);
 
 /** Synthetic pointer events — what a finger produces on a tablet. */
-function pointer(el, type, { id = 1, x = 0, y = 0 } = {}) {
+const TOUCH_TYPE = {
+  pointerdown: 'touchstart',
+  pointermove: 'touchmove',
+  pointerup: 'touchend',
+  pointercancel: 'touchcancel'
+};
+
+/**
+ * Synthetic FINGER: a real TouchEvent, exactly what a tablet delivers for each
+ * finger (identifier + client coords). Coordinates default to the element's
+ * centre, so `pointer(jumpBtn, 'pointerdown', { id: 2 })` lands on the button.
+ */
+function pointer(el, type, { id = 1, x, y } = {}) {
+  const isEl = el && el.nodeType === 1;
+  const p = x === undefined || y === undefined ? (isEl ? centreOf(el) : { x: 0, y: 0 }) : { x, y };
+  const ending = type === 'pointerup' || type === 'pointercancel';
+  const t = new Touch({
+    identifier: id,
+    target: isEl ? el : document.body,
+    clientX: p.x,
+    clientY: p.y,
+    pageX: p.x,
+    pageY: p.y
+  });
+  el.dispatchEvent(
+    new TouchEvent(TOUCH_TYPE[type] || type, {
+      bubbles: true,
+      cancelable: true,
+      touches: ending ? [] : [t],
+      targetTouches: ending ? [] : [t],
+      changedTouches: [t]
+    })
+  );
+}
+
+/** Synthetic mouse / pen press — still routed through pointer events. */
+function mouse(el, type, { id = 1, x, y } = {}) {
+  const isEl = el && el.nodeType === 1;
+  const p = x === undefined || y === undefined ? (isEl ? centreOf(el) : { x: 0, y: 0 }) : { x, y };
   el.dispatchEvent(
     new PointerEvent(type, {
       bubbles: true,
       cancelable: true,
       pointerId: id,
-      pointerType: 'touch',
+      pointerType: 'mouse',
       isPrimary: id === 1,
-      clientX: x,
-      clientY: y
+      clientX: p.x,
+      clientY: p.y
     })
   );
 }
@@ -161,7 +199,7 @@ assert(
 // ------------------------------------------------------------------ JUMP button
 {
   const wasGrounded = engine.player.grounded;
-  pointer(jumpBtn, 'pointerdown', { id: 2, x: 10, y: 10 });
+  pointer(jumpBtn, 'pointerdown', { id: 2 });
   assert('JUMP press is registered', engine.keys.jump === true && jumpBtn.classList.contains('pressed'));
   for (let i = 0; i < 4; i++) engine._step(STEP);
   assert(
@@ -169,7 +207,7 @@ assert(
     wasGrounded === true && engine.player.grounded === false && engine.player.vy > 0,
     `vy=${engine.player.vy.toFixed(1)}`
   );
-  pointer(jumpBtn, 'pointerup', { id: 2, x: 10, y: 10 });
+  pointer(jumpBtn, 'pointerup', { id: 2 });
   assert('releasing JUMP stops the hold', engine.keys.jump === false && jumpBtn.classList.contains('pressed') === false);
   for (let i = 0; i < 90; i++) engine._step(STEP);
   assert('Mario lands again after the touch jump', engine.player.grounded === true);
@@ -200,13 +238,13 @@ assert(
   const up = centreOf(btnUp);
 
   // 1. JUMP starts the jump on the very press event — no waiting for a frame
-  pointer(jumpBtn, 'pointerdown', { id: 51, x: 10, y: 10 });
+  pointer(jumpBtn, 'pointerdown', { id: 51 });
   assert(
     'JUMP starts the jump instantly (same tick, no frame delay)',
     engine.player.vy > 10 && engine.player.grounded === false,
     `vy=${engine.player.vy.toFixed(1)}`
   );
-  pointer(window, 'pointerup', { id: 51, x: 10, y: 10 });
+  pointer(window, 'pointerup', { id: 51 });
   for (let i = 0; i < 100; i++) engine._step(STEP);
 
   // 2. ▲ behaves exactly the same
@@ -222,25 +260,25 @@ assert(
   // 3. A press is never swallowed, even when keys.jump was left stuck "held"
   engine.keys.jump = true; // e.g. a release that never arrived
   engine.jumpBufferTimer = 0;
-  pointer(jumpBtn, 'pointerdown', { id: 53, x: 10, y: 10 });
+  pointer(jumpBtn, 'pointerdown', { id: 53 });
   assert(
     'a stuck jump key cannot swallow the next press',
     engine.player.vy > 10 && engine.player.grounded === false,
     `vy=${engine.player.vy.toFixed(1)}`
   );
-  pointer(window, 'pointerup', { id: 53, x: 10, y: 10 });
+  pointer(window, 'pointerup', { id: 53 });
   assert('that press also releases cleanly', engine.keys.jump === false);
   for (let i = 0; i < 100; i++) engine._step(STEP);
 
   // 4. iOS fires lostpointercapture right after pointerdown: it must NOT end the hold
-  pointer(jumpBtn, 'pointerdown', { id: 54, x: 10, y: 10 });
+  pointer(jumpBtn, 'pointerdown', { id: 54 });
   jumpBtn.dispatchEvent(new PointerEvent('lostpointercapture', { bubbles: true, pointerId: 54 }));
   assert(
     'lostpointercapture does not cut the jump hold short',
     engine.keys.jump === true && jumpBtn.classList.contains('pressed'),
     `jump=${engine.keys.jump} pressed=${jumpBtn.classList.contains('pressed')}`
   );
-  pointer(window, 'pointerup', { id: 54, x: 10, y: 10 });
+  pointer(window, 'pointerup', { id: 54 });
   assert('lifting the finger anywhere ends the hold', engine.keys.jump === false && jumpBtn.classList.contains('pressed') === false);
   for (let i = 0; i < 100; i++) engine._step(STEP);
 
@@ -257,15 +295,55 @@ assert(
   const right = centreOf(btnRight);
   pointer(dpad, 'pointerdown', { id: 56, x: right.x, y: right.y });
   for (let i = 0; i < 10; i++) engine._step(STEP);
-  pointer(jumpBtn, 'pointerdown', { id: 57, x: 10, y: 10 });
+  pointer(jumpBtn, 'pointerdown', { id: 57 });
   assert(
     'a JUMP tap while holding ▶ jumps on the same tick',
     engine.player.vy > 10 && engine.keys.right === true,
     `vy=${engine.player.vy.toFixed(1)} right=${engine.keys.right}`
   );
-  pointer(window, 'pointerup', { id: 57, x: 10, y: 10 });
+  pointer(window, 'pointerup', { id: 57 });
   pointer(window, 'pointerup', { id: 56, x: right.x, y: right.y });
   for (let i = 0; i < 120; i++) engine._step(STEP);
+
+  // 7. THE TABLET BUG: with one finger already down, mobile browsers can deliver
+  //    the second finger's event with `target` = the FIRST finger's element.
+  //    A JUMP press must therefore be recognised from coordinates, not target.
+  const jc = centreOf(jumpBtn);
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  for (let i = 0; i < 40; i++) engine._step(STEP);
+  pointer(dpad, 'pointerdown', { id: 58, x: right.x, y: right.y }); // finger 1: hold ▶
+  pointer(btnRight, 'pointerdown', { id: 59, x: jc.x, y: jc.y }); // finger 2: target=▶, point=JUMP
+  assert(
+    'a retargeted second finger still jumps (coordinates beat event.target)',
+    engine.player.vy > 10 && engine.keys.right === true,
+    `vy=${engine.player.vy.toFixed(1)} right=${engine.keys.right}`
+  );
+  assert('the JUMP button shows its pressed state', jumpBtn.classList.contains('pressed'));
+  pointer(window, 'pointerup', { id: 59, x: jc.x, y: jc.y });
+  pointer(window, 'pointerup', { id: 58, x: right.x, y: right.y });
+  for (let i = 0; i < 140; i++) engine._step(STEP);
+
+  // 8. Same guarantee for the SHOOT button
+  engine.bullets = 3;
+  engine.throwCooldown = 0;
+  const sc = centreOf(shootBtn);
+  const before8 = engine.projectiles.length;
+  pointer(dpad, 'pointerdown', { id: 60, x: right.x, y: right.y });
+  pointer(btnRight, 'pointerdown', { id: 62, x: sc.x, y: sc.y }); // retargeted, but over SHOOT
+  assert('a retargeted second finger still shoots', engine.projectiles.length === before8 + 1, `shots=${engine.projectiles.length - before8}`);
+  pointer(window, 'pointerup', { id: 62, x: sc.x, y: sc.y });
+  pointer(window, 'pointerup', { id: 60, x: right.x, y: right.y });
+  for (let i = 0; i < 60; i++) engine._step(STEP);
+
+  // 9. Mouse / pen (desktop with ?touch=1) still works through pointer events
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  for (let i = 0; i < 40; i++) engine._step(STEP);
+  mouse(jumpBtn, 'pointerdown', { id: 90 });
+  assert('a mouse press on JUMP jumps too', engine.player.vy > 10, `vy=${engine.player.vy.toFixed(1)}`);
+  mouse(window, 'pointerup', { id: 90 });
+  for (let i = 0; i < 100; i++) engine._step(STEP);
 }
 
 // ------------------------------------------------------------------ SHOOT
@@ -273,14 +351,14 @@ assert(
   engine.bullets = 3;
   engine.throwCooldown = 0;
   const before = engine.projectiles.length;
-  pointer(shootBtn, 'pointerdown', { id: 3, x: 10, y: 10 });
+  pointer(shootBtn, 'pointerdown', { id: 3 });
   assert(
     'SHOOT press fires a mushroom bullet',
     engine.projectiles.length === before + 1 && engine.bullets === 2,
     `bullets=${engine.bullets} shots=${engine.projectiles.length - before}`
   );
   assert('SHOOT shows pressed state', shootBtn.classList.contains('pressed'));
-  pointer(shootBtn, 'pointerup', { id: 3, x: 10, y: 10 });
+  pointer(shootBtn, 'pointerup', { id: 3 });
   assert('releasing SHOOT stops firing', shootBtn.classList.contains('pressed') === false);
   for (let i = 0; i < 30; i++) engine._step(STEP);
   assert('no bullets leak after releasing SHOOT', engine.bullets === 2, `bullets=${engine.bullets}`);
@@ -293,14 +371,14 @@ assert(
   for (let i = 0; i < 40; i++) engine._step(STEP);
   const right = centreOf(btnRight);
   pointer(dpad, 'pointerdown', { id: 11, x: right.x, y: right.y }); // finger 1: run right
-  pointer(jumpBtn, 'pointerdown', { id: 12, x: 10, y: 10 }); // finger 2: jump
+  pointer(jumpBtn, 'pointerdown', { id: 12 }); // finger 2: jump
   for (let i = 0; i < 6; i++) engine._step(STEP);
   assert(
     'running right and jumping work at the same time',
     engine.keys.right === true && engine.keys.jump === true && engine.player.grounded === false,
     `right=${engine.keys.right} jump=${engine.keys.jump} grounded=${engine.player.grounded}`
   );
-  pointer(jumpBtn, 'pointerup', { id: 12, x: 10, y: 10 });
+  pointer(jumpBtn, 'pointerup', { id: 12 });
   assert('lifting the jump finger keeps the arrow held', engine.keys.right === true && engine.keys.jump === false);
 
   // ▲ + ▶ together: jump while running with two fingers on the pad itself
@@ -322,7 +400,7 @@ assert(
 {
   const right = centreOf(btnRight);
   pointer(dpad, 'pointerdown', { id: 21, x: right.x, y: right.y });
-  pointer(jumpBtn, 'pointerdown', { id: 22, x: 10, y: 10 });
+  pointer(jumpBtn, 'pointerdown', { id: 22 });
   engine._step(STEP);
   ui.setVisible(false); // pausing / opening a menu
   assert('hiding the pad releases every held input', engine.keys.right === false && engine.keys.jump === false && engine.keys.run === false);
@@ -397,6 +475,7 @@ assert(
   // 4. The input path must not read layout (elementFromPoint / getBoundingClientRect)
   ui.setVisible(true);
   const warm = centreOf(btnRight);
+  const jumpCentre = centreOf(jumpBtn);
   pointer(dpad, 'pointerdown', { id: 70, x: warm.x, y: warm.y }); // warms the cached rects
   pointer(window, 'pointerup', { id: 70, x: warm.x, y: warm.y });
 
@@ -414,8 +493,8 @@ assert(
   pointer(dpad, 'pointerdown', { id: 71, x: warm.x, y: warm.y });
   pointer(dpad, 'pointermove', { id: 71, x: warm.x - 4, y: warm.y + 2 });
   pointer(window, 'pointerup', { id: 71, x: warm.x, y: warm.y });
-  pointer(jumpBtn, 'pointerdown', { id: 72, x: 10, y: 10 });
-  pointer(window, 'pointerup', { id: 72, x: 10, y: 10 });
+  pointer(jumpBtn, 'pointerdown', { id: 72, x: jumpCentre.x, y: jumpCentre.y });
+  pointer(window, 'pointerup', { id: 72, x: jumpCentre.x, y: jumpCentre.y });
   document.elementFromPoint = realEfp;
   Element.prototype.getBoundingClientRect = realRect;
   assert('pressing keys performs zero layout reads (no forced reflow)', layoutReads === 0, 'reads=' + layoutReads);

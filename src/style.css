@@ -913,6 +913,33 @@ body,
   }
 }
 
+@media (max-width: 380px) {
+  /* Tiny phones (e.g. 320 px wide): keep the pad and the action buttons apart */
+  .dpad {
+    width: 140px;
+    height: 140px;
+    gap: 5px;
+    padding: 5px;
+    border-radius: 20px;
+  }
+  .dpad-btn {
+    font-size: 20px;
+    border-radius: 12px;
+  }
+  .touch-btn {
+    width: 54px;
+    height: 54px;
+  }
+  .touch-jump {
+    width: 68px;
+    height: 68px;
+  }
+  .touch-shoot {
+    width: 52px;
+    height: 52px;
+  }
+}
+
 @media (max-width: 720px) {
   .controls-hint {
     display: none !important;

@@ -2,15 +2,20 @@
  * On-screen controls for tablets / phones: a 4-way arrow pad (▲ ▼ ◀ ▶) plus
  * JUMP and SHOOT.
  *
- * Jump latency matters, so:
- *  - a press fires `engine.requestJump()` on the very same event (no waiting for
- *    a state change, no pointer-capture round trip),
- *  - pointers are tracked by id on `window`, so sliding off a button never cuts
- *    the hold short and a missed `lostpointercapture` can never wedge a key,
- *  - the arrow pad snaps to the nearest arrow, so ▲ is easy to hit.
+ * Hard-won rules for multi-touch game input:
  *
- * Kept as its own module so the DOM wiring can be unit-tested with synthetic
- * pointer events (see tests/touch-test.html).
+ *  1. Fingers are handled with **touch events** (`touchstart` / `touchmove` /
+ *     `touchend`), which always report every finger through `changedTouches`
+ *     with a stable `identifier`. Pointer events are only used for mouse / pen.
+ *  2. Which control was hit is decided from the touch **coordinates** against
+ *     cached button boxes — never from `event.target`. When one finger is
+ *     already down, mobile browsers can retarget a second finger's event to the
+ *     first finger's element, which made a JUMP press while holding ▶ look like
+ *     another ▶ press (Mario ran forward and never jumped).
+ *  3. A jump press calls `engine.requestJump()` immediately inside the event —
+ *     no waiting for a release, a frame, or a state change.
+ *  4. Geometry is measured once (on show / resize / rotate) so the input path
+ *     never forces a layout flush.
  */
 
 /** True when the device should show the touch overlay instead of key hints. */
@@ -44,8 +49,8 @@ export function setupTouchControls(
   };
   window.addEventListener('touchstart', handleTouchStart, { passive: true });
 
-  // ------------------------------------------------------------------ pointers
-  // pointerId -> { kind: 'pad', dir } | { kind: 'jump' } | { kind: 'shoot' }
+  // ------------------------------------------------------------------ state
+  // id (touch identifier / pointerId) -> { kind: 'pad', dir } | { kind: 'jump' } | { kind: 'shoot' }
   const pointers = new Map();
   let jumpWasHeld = false;
   let shootTimer = null;
@@ -57,18 +62,14 @@ export function setupTouchControls(
     }
   };
 
-  /**
-   * Arrow geometry is cached instead of calling getBoundingClientRect()/
-   * elementFromPoint() on every touch: those force a synchronous style+layout
-   * flush, which is a classic source of input delay (the HUD is animating at
-   * the same time). The pad never moves while playing; we only re-measure when
-   * it is shown, resized or rotated.
-   */
+  // ------------------------------------------------------- cached geometry
   let padRect = null;
   let arrowRects = null;
+  let jumpRect = null;
+  let shootRect = null;
+
   const measure = () => {
-    if (!dpad) return;
-    padRect = dpad.getBoundingClientRect();
+    padRect = dpad ? dpad.getBoundingClientRect() : null;
     arrowRects = arrows.map((b) => {
       const r = b.getBoundingClientRect();
       return {
@@ -81,28 +82,39 @@ export function setupTouchControls(
         b: r.bottom
       };
     });
+    jumpRect = jumpBtn ? jumpBtn.getBoundingClientRect() : null;
+    shootRect = shootBtn ? shootBtn.getBoundingClientRect() : null;
   };
 
+  const invalidate = () => {
+    padRect = null;
+    arrowRects = null;
+    jumpRect = null;
+    shootRect = null;
+  };
+
+  window.addEventListener('resize', invalidate);
+  window.addEventListener('orientationchange', invalidate);
+
+  const inBox = (r, x, y, slack) =>
+    !!r && x >= r.left - slack && x <= r.right + slack && y >= r.top - slack && y <= r.bottom + slack;
+
   /**
-   * Which arrow is under a point. A fresh press snaps to the closest arrow; a
-   * held finger only switches when it really lands on another key, so thumb
+   * Arrow under a point. A fresh press snaps to the closest arrow; a held
+   * finger only switches when it genuinely lands on another key, so thumb
    * jitter while running can never drop ▶ or turn it into ▲.
    */
-  const dirAtPoint = (clientX, clientY, fallbackTarget, currentDir = null) => {
-    // Fast path: the event target already tells us the arrow (no geometry at all)
-    const btn = fallbackTarget && fallbackTarget.closest ? fallbackTarget.closest('.dpad-btn') : null;
-    if (btn && btn.dataset.dir && !currentDir) return btn.dataset.dir;
-    if (!dpad) return null;
-    if (!arrowRects) measure();
-    const r = padRect;
-    const slop = 26;
-    if (clientX < r.left - slop || clientX > r.right + slop || clientY < r.top - slop || clientY > r.bottom + slop) {
+  const dirAtPoint = (x, y, currentDir = null) => {
+    if (!padRect) measure();
+    if (!padRect) return null;
+    const slack = 26;
+    if (x < padRect.left - slack || x > padRect.right + slack || y < padRect.top - slack || y > padRect.bottom + slack) {
       return null;
     }
     let best = null;
     let bestD = Infinity;
     for (const a of arrowRects) {
-      const d = Math.hypot(clientX - a.cx, clientY - a.cy);
+      const d = Math.hypot(x - a.cx, y - a.cy);
       if (d < bestD) {
         bestD = d;
         best = a;
@@ -110,21 +122,22 @@ export function setupTouchControls(
     }
     if (!best) return null;
     if (!currentDir || best.dir === currentDir) return best.dir;
-    // Hysteresis: keep the held key unless the finger is genuinely over another one
-    const m = 10;
-    if (clientX >= best.l - m && clientX <= best.r + m && clientY >= best.t - m && clientY <= best.b + m) {
-      return best.dir;
-    }
+    const m = 10; // hysteresis margin
+    if (x >= best.l - m && x <= best.r + m && y >= best.t - m && y <= best.b + m) return best.dir;
     return currentDir;
   };
 
-  window.addEventListener('resize', () => {
-    arrowRects = null;
-  });
-  window.addEventListener('orientationchange', () => {
-    arrowRects = null;
-  });
+  /** Which control is under a screen point (pure geometry, never `event.target`). */
+  const hitRole = (x, y) => {
+    if (!jumpRect) measure();
+    if (inBox(jumpRect, x, y, 16)) return { kind: 'jump' };
+    if (inBox(shootRect, x, y, 16)) return { kind: 'shoot' };
+    const dir = dirAtPoint(x, y, null);
+    if (dir) return { kind: 'pad', dir };
+    return null;
+  };
 
+  // ------------------------------------------------------------- transitions
   /** Mirrors the current pointer state onto the engine + button highlights. */
   const syncAll = () => {
     const dirs = new Set();
@@ -155,38 +168,32 @@ export function setupTouchControls(
     shootTimer = setInterval(() => engine.throwBullet(), 140);
   };
 
-  /** A fresh pointer went down (on a button, an arrow, or anywhere on the pad). */
-  const down = (id, x, y, target) => {
-    const el = target && target.closest ? target : null;
-    if (jumpBtn && el && (el === jumpBtn || jumpBtn.contains(el))) {
+  /** A fresh finger went down somewhere on the overlay. */
+  const down = (id, x, y) => {
+    const hit = hitRole(x, y);
+    if (!hit) return;
+    if (hit.kind === 'jump') {
+      // Jump on the press itself — never waits for a release or a frame
       pointers.set(id, { kind: 'jump' });
-      engine.requestJump(); // instant: the jump starts on this very event
+      engine.requestJump();
       syncAll();
       return;
     }
-    if (shootBtn && el && (el === shootBtn || shootBtn.contains(el))) {
+    if (hit.kind === 'shoot') {
       pressShoot(id);
       return;
     }
-    const dir = dirAtPoint(x, y, target);
-    if (!dir) return;
-    pointers.set(id, { kind: 'pad', dir });
-    if (dir === 'up') engine.requestJump(); // ▲ is the jump key → same instant jump
+    pointers.set(id, { kind: 'pad', dir: hit.dir });
+    if (hit.dir === 'up') engine.requestJump(); // ▲ is a jump key too
     syncAll();
   };
 
-  /** A held pointer moved: only pad pointers care (slide between arrows). */
+  /** A held finger moved: only pad fingers care (slide between arrows). */
   const moved = (id, x, y) => {
     const cur = pointers.get(id);
     if (!cur || cur.kind !== 'pad') return;
-    const dir = dirAtPoint(x, y, null, cur.dir);
+    const dir = dirAtPoint(x, y, cur.dir);
     if (dir === cur.dir) return;
-    if (!dir) {
-      // Slid off the pad: nothing stays pressed, but the finger is still tracked
-      pointers.set(id, { kind: 'pad', dir: null });
-      syncAll();
-      return;
-    }
     pointers.set(id, { kind: 'pad', dir });
     if (dir === 'up') engine.requestJump();
     syncAll();
@@ -204,48 +211,63 @@ export function setupTouchControls(
   };
 
   // ------------------------------------------------------------------ wiring
-  // Pointer events where available; touch events as a fallback for old Safari.
-  if (typeof window.PointerEvent === 'function') {
-    root.addEventListener('pointerdown', (e) => {
+  // Fingers -> touch events (reliable multi-touch, every finger in changedTouches)
+  root.addEventListener(
+    'touchstart',
+    (e) => {
       e.preventDefault();
       notify();
-      down(e.pointerId, e.clientX, e.clientY, e.target);
+      for (const t of e.changedTouches) down(t.identifier, t.clientX, t.clientY);
+    },
+    { passive: false }
+  );
+  root.addEventListener(
+    'touchmove',
+    (e) => {
+      e.preventDefault();
+      for (const t of e.changedTouches) {
+        if (pointers.has(t.identifier)) moved(t.identifier, t.clientX, t.clientY);
+      }
+    },
+    { passive: false }
+  );
+  const endTouches = (e) => {
+    for (const t of e.changedTouches) up(t.identifier);
+  };
+  // Ends are caught on window so a finger lifted anywhere still releases
+  window.addEventListener('touchend', endTouches, true);
+  window.addEventListener('touchcancel', endTouches, true);
+
+  // Mouse / pen (desktop with ?touch=1, or a stylus on a tablet)
+  if (typeof window.PointerEvent === 'function') {
+    root.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') return; // fingers are handled above
+      e.preventDefault();
+      notify();
+      down(e.pointerId, e.clientX, e.clientY);
     });
     root.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
       if (!pointers.has(e.pointerId)) return;
       e.preventDefault();
       moved(e.pointerId, e.clientX, e.clientY);
     });
-    // Released on window (capture) so a finger lifted anywhere still ends the press.
-    // Note: `lostpointercapture` is intentionally NOT used — iOS fires it right
-    // after pointerdown, which used to cut every tap-jump to a single frame.
-    window.addEventListener('pointerup', (e) => up(e.pointerId), true);
-    window.addEventListener('pointercancel', (e) => up(e.pointerId), true);
-  } else {
-    root.addEventListener(
-      'touchstart',
+    window.addEventListener(
+      'pointerup',
       (e) => {
-        e.preventDefault();
-        notify();
-        for (const t of e.changedTouches) down(t.identifier, t.clientX, t.clientY, t.target);
+        if (e.pointerType === 'touch') return;
+        up(e.pointerId);
       },
-      { passive: false }
+      true
     );
-    root.addEventListener(
-      'touchmove',
+    window.addEventListener(
+      'pointercancel',
       (e) => {
-        e.preventDefault();
-        for (const t of e.changedTouches) {
-          if (pointers.has(t.identifier)) moved(t.identifier, t.clientX, t.clientY);
-        }
+        if (e.pointerType === 'touch') return;
+        up(e.pointerId);
       },
-      { passive: false }
+      true
     );
-    const endTouches = (e) => {
-      for (const t of e.changedTouches) up(t.identifier);
-    };
-    root.addEventListener('touchend', endTouches);
-    root.addEventListener('touchcancel', endTouches);
   }
 
   // Block long-press menus / text selection on the overlay
@@ -271,10 +293,9 @@ export function setupTouchControls(
 
   const setVisible = (visible) => {
     root.classList.toggle('hidden', !visible);
-    arrowRects = null; // re-measure on next press (layout may have changed)
+    invalidate(); // re-measure on the next press (layout may have changed)
     if (!visible) releaseAll();
   };
 
-  return { root, releaseAll, setVisible };
+  return { root, releaseAll, setVisible, hitRole };
 }
-
