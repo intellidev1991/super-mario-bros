@@ -57,34 +57,73 @@ export function setupTouchControls(
     }
   };
 
-  /** Which arrow is under a point (falls back to the nearest arrow near the pad). */
-  const dirAtPoint = (clientX, clientY, fallbackTarget) => {
-    let el = null;
-    if (typeof document.elementFromPoint === 'function') {
-      el = document.elementFromPoint(clientX, clientY);
-    }
-    if (!el && fallbackTarget) el = fallbackTarget;
-    const btn = el && el.closest ? el.closest('.dpad-btn') : null;
-    if (btn && btn.dataset.dir) return btn.dataset.dir;
+  /**
+   * Arrow geometry is cached instead of calling getBoundingClientRect()/
+   * elementFromPoint() on every touch: those force a synchronous style+layout
+   * flush, which is a classic source of input delay (the HUD is animating at
+   * the same time). The pad never moves while playing; we only re-measure when
+   * it is shown, resized or rotated.
+   */
+  let padRect = null;
+  let arrowRects = null;
+  const measure = () => {
+    if (!dpad) return;
+    padRect = dpad.getBoundingClientRect();
+    arrowRects = arrows.map((b) => {
+      const r = b.getBoundingClientRect();
+      return {
+        dir: b.dataset.dir,
+        cx: r.left + r.width / 2,
+        cy: r.top + r.height / 2,
+        l: r.left,
+        t: r.top,
+        r: r.right,
+        b: r.bottom
+      };
+    });
+  };
+
+  /**
+   * Which arrow is under a point. A fresh press snaps to the closest arrow; a
+   * held finger only switches when it really lands on another key, so thumb
+   * jitter while running can never drop ▶ or turn it into ▲.
+   */
+  const dirAtPoint = (clientX, clientY, fallbackTarget, currentDir = null) => {
+    // Fast path: the event target already tells us the arrow (no geometry at all)
+    const btn = fallbackTarget && fallbackTarget.closest ? fallbackTarget.closest('.dpad-btn') : null;
+    if (btn && btn.dataset.dir && !currentDir) return btn.dataset.dir;
     if (!dpad) return null;
-    // Forgiving hit box: a finger resting between the keys snaps to the closest one
-    const r = dpad.getBoundingClientRect();
+    if (!arrowRects) measure();
+    const r = padRect;
     const slop = 26;
     if (clientX < r.left - slop || clientX > r.right + slop || clientY < r.top - slop || clientY > r.bottom + slop) {
       return null;
     }
     let best = null;
     let bestD = Infinity;
-    for (const b of arrows) {
-      const br = b.getBoundingClientRect();
-      const d = Math.hypot(clientX - (br.left + br.width / 2), clientY - (br.top + br.height / 2));
+    for (const a of arrowRects) {
+      const d = Math.hypot(clientX - a.cx, clientY - a.cy);
       if (d < bestD) {
         bestD = d;
-        best = b.dataset.dir;
+        best = a;
       }
     }
-    return best;
+    if (!best) return null;
+    if (!currentDir || best.dir === currentDir) return best.dir;
+    // Hysteresis: keep the held key unless the finger is genuinely over another one
+    const m = 10;
+    if (clientX >= best.l - m && clientX <= best.r + m && clientY >= best.t - m && clientY <= best.b + m) {
+      return best.dir;
+    }
+    return currentDir;
   };
+
+  window.addEventListener('resize', () => {
+    arrowRects = null;
+  });
+  window.addEventListener('orientationchange', () => {
+    arrowRects = null;
+  });
 
   /** Mirrors the current pointer state onto the engine + button highlights. */
   const syncAll = () => {
@@ -140,7 +179,7 @@ export function setupTouchControls(
   const moved = (id, x, y) => {
     const cur = pointers.get(id);
     if (!cur || cur.kind !== 'pad') return;
-    const dir = dirAtPoint(x, y, null);
+    const dir = dirAtPoint(x, y, null, cur.dir);
     if (dir === cur.dir) return;
     if (!dir) {
       // Slid off the pad: nothing stays pressed, but the finger is still tracked
@@ -232,6 +271,7 @@ export function setupTouchControls(
 
   const setVisible = (visible) => {
     root.classList.toggle('hidden', !visible);
+    arrowRects = null; // re-measure on next press (layout may have changed)
     if (!visible) releaseAll();
   };
 

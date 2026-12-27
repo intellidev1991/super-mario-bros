@@ -769,6 +769,7 @@ body,
   justify-content: space-between;
   align-items: flex-end;
   pointer-events: none;
+  touch-action: none;
   z-index: 25;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
@@ -780,18 +781,20 @@ body,
   align-items: flex-end;
   gap: 14px;
   pointer-events: auto;
+  touch-action: none;
 }
 
 .touch-btn {
-  width: 72px;
-  height: 72px;
+  /* Comfy tap targets: scales with the screen, never below 76 px */
+  width: clamp(76px, 9.5vmin, 96px);
+  height: clamp(76px, 9.5vmin, 96px);
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.35);
   background: rgba(15, 23, 42, 0.62);
   backdrop-filter: blur(8px);
   color: #fff;
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: clamp(18px, 2.4vmin, 24px);
   font-weight: 700;
   cursor: pointer;
   touch-action: none;
@@ -807,30 +810,31 @@ body,
 }
 
 .touch-jump {
-  width: 88px;
-  height: 88px;
+  width: clamp(96px, 12.5vmin, 124px);
+  height: clamp(96px, 12.5vmin, 124px);
   background: rgba(239, 68, 68, 0.72);
-  font-size: 14px;
+  font-size: clamp(15px, 2vmin, 19px);
 }
 
 .touch-shoot {
-  width: 68px;
-  height: 68px;
+  width: clamp(72px, 9vmin, 92px);
+  height: clamp(72px, 9vmin, 92px);
   background: rgba(245, 158, 11, 0.62);
-  font-size: 24px;
+  font-size: clamp(22px, 3vmin, 30px);
 }
 
-/* 4-way arrow pad (▲ ▼ ◀ ▶) — crisp, predictable keys instead of a joystick */
+/* 4-way arrow pad (▲ ▼ ◀ ▶) — crisp, predictable keys instead of a joystick.
+   Sized for thumbs: every key ends up ~66-86 px on a tablet. */
 .dpad {
   position: relative;
-  width: 168px;
-  height: 168px;
+  width: clamp(216px, 30vmin, 280px);
+  height: clamp(216px, 30vmin, 280px);
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   grid-template-rows: repeat(3, 1fr);
-  gap: 6px;
-  padding: 6px;
-  border-radius: 26px;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 32px;
   background: rgba(15, 23, 42, 0.42);
   border: 2px solid rgba(255, 255, 255, 0.28);
   backdrop-filter: blur(8px);
@@ -846,11 +850,11 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 16px;
+  border-radius: 20px;
   border: 2px solid rgba(255, 255, 255, 0.35);
   background: rgba(30, 41, 59, 0.72);
   color: #f8fafc;
-  font-size: 22px;
+  font-size: clamp(28px, 3.8vmin, 38px);
   line-height: 1;
   font-family: var(--font-display);
   cursor: pointer;
@@ -858,9 +862,8 @@ body,
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
-  /* keep the arrow glyph centred & snappy */
-  transition: transform 40ms linear, background 60ms linear;
-  will-change: transform;
+  /* no transitions: press feedback must be instant */
+  transition: none;
 }
 
 .dpad-btn:active,
@@ -883,25 +886,30 @@ body,
   grid-area: 3 / 2 / 4 / 3;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-height: 520px) {
+  /* Phones: still generous keys (~50 px each) but leaves room for JUMP + SHOOT */
   .dpad {
-    width: 144px;
-    height: 144px;
-    border-radius: 22px;
-    gap: 5px;
-    padding: 5px;
+    width: clamp(160px, 44vmin, 190px);
+    height: clamp(160px, 44vmin, 190px);
+    border-radius: 24px;
+    gap: 6px;
+    padding: 6px;
   }
   .dpad-btn {
-    font-size: 19px;
-    border-radius: 13px;
+    font-size: clamp(22px, 5.2vmin, 28px);
+    border-radius: 15px;
   }
   .touch-btn {
     width: 62px;
     height: 62px;
   }
   .touch-jump {
-    width: 76px;
-    height: 76px;
+    width: 80px;
+    height: 80px;
+  }
+  .touch-shoot {
+    width: 60px;
+    height: 60px;
   }
 }
 
@@ -932,3 +940,45 @@ body,
     font-size: 10px;
   }
 }
+
+/* Touch devices: `backdrop-filter: blur()` over a live WebGL canvas is very
+   expensive on mobile GPUs and directly causes input lag (frames back up, so a
+   tap is handled late). Flat translucent panels look the same and cost nothing. */
+@media (pointer: coarse) {
+  .hud-pill,
+  .level-progress,
+  .icon-btn,
+  .dpad,
+  .dpad-btn,
+  .touch-btn,
+  .controls-hint {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .hud-pill {
+    background: rgba(15, 23, 42, 0.84);
+  }
+  .icon-btn {
+    background: rgba(15, 23, 42, 0.84);
+  }
+  .level-progress {
+    background: rgba(15, 23, 42, 0.84);
+  }
+  .dpad {
+    background: rgba(15, 23, 42, 0.58);
+  }
+  .dpad-btn {
+    background: rgba(30, 41, 59, 0.88);
+  }
+  .touch-btn {
+    background: rgba(15, 23, 42, 0.8);
+  }
+  .touch-jump {
+    background: rgba(239, 68, 68, 0.9);
+  }
+  .touch-shoot {
+    background: rgba(245, 158, 11, 0.88);
+  }
+}
+

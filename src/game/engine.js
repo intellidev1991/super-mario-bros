@@ -174,7 +174,11 @@ export class MarioEngine {
     this.callbacks = callbacks;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Retina tablets would render 4x the pixels for a nearest-neighbour pixel-art
+    // game: capping the ratio keeps frames short, and short frames are what keeps
+    // touch input responsive (a slow frame delays every pending tap).
+    const coarse = typeof window.matchMedia === 'function' && !!window.matchMedia('(pointer: coarse)').matches;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
 
     this.scene = new THREE.Scene();

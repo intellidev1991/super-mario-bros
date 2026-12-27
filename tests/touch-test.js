@@ -3,6 +3,14 @@ import { MarioEngine } from '../src/game/engine.js';
 import { LEVELS } from '../src/game/levels.js';
 import { detectTouchDevice, setupTouchControls } from '../src/game/touch.js';
 import { lockViewport } from '../src/game/viewport.js';
+import {
+  createHudCache,
+  setTextCached,
+  setHtmlCached,
+  setAttrCached,
+  setStyleCached,
+  setClassCached
+} from '../src/game/hud.js';
 
 const out = [];
 let failed = 0;
@@ -86,7 +94,7 @@ ui.setVisible(true);
 const sizes = [btnUp, btnDown, btnLeft, btnRight].map((b) => b.getBoundingClientRect());
 assert(
   'all four arrow keys have a real on-screen size',
-  sizes.every((r) => r.width >= 36 && r.height >= 36),
+  sizes.every((r) => r.width >= 48 && r.height >= 48),
   sizes.map((r) => `${Math.round(r.width)}x${Math.round(r.height)}`).join(' ')
 );
 assert(
@@ -165,6 +173,23 @@ assert(
   assert('releasing JUMP stops the hold', engine.keys.jump === false && jumpBtn.classList.contains('pressed') === false);
   for (let i = 0; i < 90; i++) engine._step(STEP);
   assert('Mario lands again after the touch jump', engine.player.grounded === true);
+}
+
+// ---------------------------------------- thumb jitter while holding a key
+{
+  const right = centreOf(btnRight);
+  pointer(dpad, 'pointerdown', { id: 61, x: right.x, y: right.y });
+  assert('holding ▶ starts running', engine.keys.right === true && engine.keys.run === true);
+  // A few pixels of thumb drift toward the middle of the pad must not drop it
+  for (let i = 1; i <= 5; i++) pointer(dpad, 'pointermove', { id: 61, x: right.x - i * 3, y: right.y - i * 2 });
+  assert('thumb jitter keeps ▶ held (no flicker)', engine.keys.right === true && engine.keys.run === true, `right=${engine.keys.right}`);
+  // Sliding the thumb clearly onto ◀ still switches keys
+  const left = centreOf(btnLeft);
+  pointer(dpad, 'pointermove', { id: 61, x: left.x, y: left.y });
+  assert('sliding onto ◀ switches keys', engine.keys.left === true && engine.keys.right === false);
+  pointer(window, 'pointerup', { id: 61, x: left.x, y: left.y });
+  assert('releasing after the slide clears everything', engine.keys.left === false && engine.keys.right === false);
+  for (let i = 0; i < 30; i++) engine._step(STEP);
 }
 
 // ------------------------------------------------- jump latency (regression)
@@ -310,6 +335,91 @@ assert(
   const ctx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
   root.dispatchEvent(ctx);
   assert('long-press context menu is suppressed on the pad', ctx.defaultPrevented === true);
+}
+
+// ------------------- zero-churn HUD writes + no forced layout on input
+{
+  // 1. Cached text writers skip every repeat of the same value
+  const cache = createHudCache();
+  let textSets = 0;
+  const textEl = {};
+  Object.defineProperty(textEl, 'textContent', {
+    set() {
+      textSets++;
+    },
+    get() {
+      return '';
+    }
+  });
+  setTextCached(textEl, cache, 'time', '300');
+  setTextCached(textEl, cache, 'time', '300');
+  setTextCached(textEl, cache, 'time', '300');
+  assert('unchanged HUD text is never re-written', textSets === 1, 'writes=' + textSets);
+  setTextCached(textEl, cache, 'time', '299');
+  assert('changed HUD text is written once', textSets === 2, 'writes=' + textSets);
+
+  // 2. The hearts row (innerHTML) is rebuilt only when it changes
+  let htmlSets = 0;
+  const htmlEl = {};
+  Object.defineProperty(htmlEl, 'innerHTML', {
+    set() {
+      htmlSets++;
+    },
+    get() {
+      return '';
+    }
+  });
+  for (let i = 0; i < 60; i++) setHtmlCached(htmlEl, cache, 'hearts', '♥♥♥♥♥');
+  assert('repeating the hearts row 60x writes the DOM once', htmlSets === 1, 'writes=' + htmlSets);
+
+  // 3. SVG sand geometry, progress width and visibility toggles are cached too
+  let attrSets = 0;
+  const attrEl = { setAttribute: () => attrSets++ };
+  for (let i = 0; i < 60; i++) setAttrCached(attrEl, cache, 'sand', 'points', '1,2 3,4');
+  assert('unchanged SVG sand geometry is written once', attrSets === 1, 'writes=' + attrSets);
+
+  let styleSets = 0;
+  const styleEl = {
+    style: {
+      set width(v) {
+        styleSets++;
+      }
+    }
+  };
+  for (let i = 0; i < 60; i++) setStyleCached(styleEl, cache, 'lpFill', 'width', '42%');
+  assert('unchanged progress-bar width is written once', styleSets === 1, 'writes=' + styleSets);
+
+  let classSets = 0;
+  const classEl = { classList: { toggle: () => classSets++ } };
+  for (let i = 0; i < 60; i++) setClassCached(classEl, cache, 'invVis', 'hidden', true);
+  assert('unchanged HUD visibility is written once', classSets === 1, 'writes=' + classSets);
+
+  // 4. The input path must not read layout (elementFromPoint / getBoundingClientRect)
+  ui.setVisible(true);
+  const warm = centreOf(btnRight);
+  pointer(dpad, 'pointerdown', { id: 70, x: warm.x, y: warm.y }); // warms the cached rects
+  pointer(window, 'pointerup', { id: 70, x: warm.x, y: warm.y });
+
+  let layoutReads = 0;
+  const realEfp = document.elementFromPoint.bind(document);
+  const realRect = Element.prototype.getBoundingClientRect;
+  document.elementFromPoint = function (...args) {
+    layoutReads++;
+    return realEfp(...args);
+  };
+  Element.prototype.getBoundingClientRect = function () {
+    layoutReads++;
+    return realRect.call(this);
+  };
+  pointer(dpad, 'pointerdown', { id: 71, x: warm.x, y: warm.y });
+  pointer(dpad, 'pointermove', { id: 71, x: warm.x - 4, y: warm.y + 2 });
+  pointer(window, 'pointerup', { id: 71, x: warm.x, y: warm.y });
+  pointer(jumpBtn, 'pointerdown', { id: 72, x: 10, y: 10 });
+  pointer(window, 'pointerup', { id: 72, x: 10, y: 10 });
+  document.elementFromPoint = realEfp;
+  Element.prototype.getBoundingClientRect = realRect;
+  assert('pressing keys performs zero layout reads (no forced reflow)', layoutReads === 0, 'reads=' + layoutReads);
+  for (let i = 0; i < 60; i++) engine._step(STEP);
 }
 
 // ------------------------------------------------------------ viewport lock

@@ -3,6 +3,14 @@ import { LEVELS, WORLDS_META, STAGES_PER_WORLD } from './game/levels.js';
 import { MarioEngine } from './game/engine.js';
 import { detectTouchDevice, setupTouchControls } from './game/touch.js';
 import { lockViewport } from './game/viewport.js';
+import {
+  createHudCache,
+  setTextCached,
+  setHtmlCached,
+  setAttrCached,
+  setStyleCached,
+  setClassCached
+} from './game/hud.js';
 import { sound } from './game/audio.js';
 import {
   loadProgress,
@@ -51,6 +59,9 @@ const lpFill = document.getElementById('lp-fill');
 const lpMario = document.getElementById('lp-mario');
 const lpLabel = document.getElementById('lp-label');
 const lpBar = document.getElementById('level-progress');
+const sandTop = document.getElementById('sand-top');
+const sandBottom = document.getElementById('sand-bottom');
+const hudCache = createHudCache();
 let lastProgressPct = -1;
 
 const titleOverlay = document.getElementById('title-overlay');
@@ -258,6 +269,7 @@ function startLevel(index) {
   currentLevelIndex = safeIndex;
   progress = saveProgress({ ...progress, lastPlayedLevel: safeIndex });
   lastProgressPct = -1; // force the progress bar to repaint on the new stage
+  hudCache['sand'] = null; // and the hourglass
 
   hideAllOverlays();
   setGameplayChrome(true);
@@ -297,48 +309,51 @@ function togglePause() {
 const engine = new MarioEngine(canvas, {
   reducedMotion: !!progress.settings?.reducedMotion,
   onHUDUpdate: (data) => {
-    hudScore.textContent = String(data.score).padStart(6, '0');
-    hudCoins.textContent = String(data.coins).padStart(2, '0');
-    hudWorld.textContent = data.world;
-    hudTime.textContent = String(data.time).padStart(3, '0');
+    // Everything goes through cached writers: unchanged values never touch the
+    // DOM, so the HUD stops forcing a relayout on every physics step.
+    setTextCached(hudScore, hudCache, 'score', String(data.score).padStart(6, '0'));
+    setTextCached(hudCoins, hudCache, 'coins', String(data.coins).padStart(2, '0'));
+    setTextCached(hudWorld, hudCache, 'world', data.world);
+    setTextCached(hudTime, hudCache, 'time', String(data.time).padStart(3, '0'));
+
+    // Hourglass sand only changes once per second — cache on the second value
     const ratio = Math.max(0, Math.min(1, data.time / (data.timeLimit || 300)));
-    const sandTop = document.getElementById('sand-top');
-    const sandBottom = document.getElementById('sand-bottom');
-    if (sandTop && sandBottom) {
+    if (hudCache['sand'] !== data.time) {
+      hudCache['sand'] = data.time;
       const topY = 14 - 9 * ratio;
       const halfW = 6 * ratio;
-      sandTop.setAttribute('points', `${12 - halfW},${topY} ${12 + halfW},${topY} 12,14`);
+      setAttrCached(sandTop, hudCache, 'sandTop', 'points', `${12 - halfW},${topY} ${12 + halfW},${topY} 12,14`);
       const botRatio = 1 - ratio;
       const botY = 25 - 9 * botRatio;
       const botW = 6 * Math.min(1, botRatio * 1.15);
-      sandBottom.setAttribute('points', `${12 - botW},25 ${12 + botW},25 12,${botY}`);
+      setAttrCached(sandBottom, hudCache, 'sandBottom', 'points', `${12 - botW},25 ${12 + botW},25 12,${botY}`);
     }
-    hudLives.textContent = String(data.lives);
-    if (hudBullets) hudBullets.textContent = String(data.bullets ?? 0).padStart(2, '0');
-    hudStars.textContent = `${data.stars}/3`;
-    // Level path progress bar (0-100 %)
+
+    setTextCached(hudLives, hudCache, 'lives', String(data.lives));
+    setTextCached(hudBullets, hudCache, 'bullets', String(data.bullets ?? 0).padStart(2, '0'));
+    setTextCached(hudStars, hudCache, 'stars', `${data.stars}/3`);
+
+    // Level path progress bar (0-100 %) — only repaints when the % changes
     const pct = Math.round(Math.max(0, Math.min(1, data.progress || 0)) * 100);
     if (pct !== lastProgressPct) {
       lastProgressPct = pct;
-      if (lpFill) lpFill.style.width = pct + '%';
-      if (lpMario) lpMario.style.left = pct + '%';
-      if (lpLabel) lpLabel.textContent = pct + '%';
-      if (lpBar) lpBar.setAttribute('aria-valuenow', String(pct));
+      setStyleCached(lpFill, hudCache, 'lpFill', 'width', pct + '%');
+      setStyleCached(lpMario, hudCache, 'lpMario', 'left', pct + '%');
+      setTextCached(lpLabel, hudCache, 'lpLabel', pct + '%');
+      setAttrCached(lpBar, hudCache, 'lpAria', 'aria-valuenow', pct);
     }
-    if (hudInvincible) {
-      const st = data.starTimer || 0;
-      hudInvincible.classList.toggle('hidden', st <= 0);
-      if (st > 0 && hudInvincibleTime) hudInvincibleTime.textContent = st.toFixed(1);
-    }
-    if (hudBoss) {
-      const bp = data.bossHp || 0;
-      hudBoss.classList.toggle('hidden', bp <= 0);
-      if (bp > 0 && hudBossHp) hudBossHp.textContent = `${bp}/${data.bossMax || 5}`;
-    }
+
+    const st = data.starTimer || 0;
+    setClassCached(hudInvincible, hudCache, 'invVis', 'hidden', st <= 0);
+    if (st > 0) setTextCached(hudInvincibleTime, hudCache, 'invTime', st.toFixed(1));
+
+    const bp = data.bossHp || 0;
+    setClassCached(hudBoss, hudCache, 'bossVis', 'hidden', bp <= 0);
+    if (bp > 0) setTextCached(hudBossHp, hudCache, 'bossHp', `${bp}/${data.bossMax || 5}`);
+
     const maxH = data.maxHearts || 5;
     const h = Math.max(0, Math.min(maxH, data.hearts ?? maxH));
-    hudHearts.innerHTML =
-      '♥'.repeat(h) + `<span class="heart-empty">${'♡'.repeat(maxH - h)}</span>`;
+    setHtmlCached(hudHearts, hudCache, 'hearts', '♥'.repeat(h) + `<span class="heart-empty">${'♡'.repeat(maxH - h)}</span>`);
   },
   onBulletsChange: (count) => {
     progress = saveProgress({ ...progress, bullets: count });
