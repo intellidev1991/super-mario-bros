@@ -100,15 +100,16 @@
 
       <!-- Touch Controls (tablet / mobile): 4 arrow keys + jump + shoot -->
       <div id="touch-controls" class="touch-controls hidden">
+        <!-- Actions on the left, arrows on the right (thumb-friendly for right-hand steering) -->
+        <div class="touch-actions">
+          <button id="touch-shoot-btn" class="touch-btn touch-shoot" aria-label="Shoot mushroom">🍄</button>
+          <button id="touch-jump-btn" class="touch-btn touch-jump" aria-label="Jump">JUMP</button>
+        </div>
         <div id="dpad" class="dpad" role="group" aria-label="Movement arrows">
           <button id="dpad-up" class="dpad-btn dpad-up" data-dir="up" aria-label="Up / Jump">▲</button>
           <button id="dpad-left" class="dpad-btn dpad-left" data-dir="left" aria-label="Left">◀</button>
           <button id="dpad-right" class="dpad-btn dpad-right" data-dir="right" aria-label="Right">▶</button>
           <button id="dpad-down" class="dpad-btn dpad-down" data-dir="down" aria-label="Down">▼</button>
-        </div>
-        <div class="touch-actions">
-          <button id="touch-shoot-btn" class="touch-btn touch-shoot" aria-label="Shoot mushroom">🍄</button>
-          <button id="touch-jump-btn" class="touch-btn touch-jump" aria-label="Jump">JUMP</button>
         </div>
       </div>
 

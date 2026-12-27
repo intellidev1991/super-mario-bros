@@ -73,9 +73,11 @@ const TOUCH_TYPE = {
 
 /**
  * Synthetic FINGER: a real TouchEvent, exactly what a tablet delivers for each
- * finger (identifier + client coords). Coordinates default to the element's
- * centre, so `pointer(jumpBtn, 'pointerdown', { id: 2 })` lands on the button.
+ * finger (identifier + client coords), including a realistic `touches` list of
+ * *all* fingers currently down — that is what the game reconciles against.
  */
+const activeTouches = new Map(); // identifier -> Touch
+
 function pointer(el, type, { id = 1, x, y } = {}) {
   const isEl = el && el.nodeType === 1;
   const p = x === undefined || y === undefined ? (isEl ? centreOf(el) : { x: 0, y: 0 }) : { x, y };
@@ -88,12 +90,15 @@ function pointer(el, type, { id = 1, x, y } = {}) {
     pageX: p.x,
     pageY: p.y
   });
+  if (ending) activeTouches.delete(id);
+  else activeTouches.set(id, t);
+  const all = [...activeTouches.values()];
   el.dispatchEvent(
     new TouchEvent(TOUCH_TYPE[type] || type, {
       bubbles: true,
       cancelable: true,
-      touches: ending ? [] : [t],
-      targetTouches: ending ? [] : [t],
+      touches: all,
+      targetTouches: all,
       changedTouches: [t]
     })
   );
@@ -168,6 +173,7 @@ assert(
   // Sliding off the pad releases movement entirely
   pointer(dpad, 'pointermove', { id: 1, x: 2, y: 2 });
   assert('sliding off the pad stops movement', engine.keys.left === false && engine.keys.right === false && engine.keys.run === false);
+  pointer(window, 'pointerup', { id: 1, x: 2, y: 2 }); // finger lifted off the pad
 
   // ▼ = down (secret pipes / climbing down vines)
   const down = centreOf(btnDown);
@@ -176,10 +182,12 @@ assert(
   pointer(dpad, 'pointerup', { id: 5, x: down.x, y: down.y });
   assert('releasing ▼ clears Down', engine.keys.down === false);
 
-  // Another finger cannot steal an already-held arrow
+  // A second finger on the opposite arrow is honoured (both keys pressed)
   pointer(dpad, 'pointerdown', { id: 6, x: right.x, y: right.y });
-  pointer(dpad, 'pointermove', { id: 7, x: left.x, y: left.y });
-  assert('an idle second finger cannot hijack the pad', engine.keys.right === true && engine.keys.left === false);
+  pointer(dpad, 'pointerdown', { id: 7, x: left.x, y: left.y });
+  assert('a second finger on ◀ adds left (both held)', engine.keys.right === true && engine.keys.left === true);
+  pointer(dpad, 'pointerup', { id: 7, x: left.x, y: left.y });
+  assert('lifting the second finger leaves ▶ held', engine.keys.right === true && engine.keys.left === false);
   pointer(dpad, 'pointerup', { id: 6, x: right.x, y: right.y });
   assert('releasing ▶ clears movement', engine.keys.right === false && engine.keys.run === false);
 }
@@ -474,6 +482,9 @@ assert(
   window.dispatchEvent(new Event('blur'));
   assert('window blur releases the arrows', engine.keys.right === false && engine.keys.run === false);
 
+  // The browser ends those fingers when the pad hides / the window blurs
+  for (const id of [21, 22, 31]) pointer(window, 'pointerup', { id });
+
   const ctx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
   root.dispatchEvent(ctx);
   assert('long-press context menu is suppressed on the pad', ctx.defaultPrevented === true);
@@ -604,6 +615,77 @@ assert(
   for (let i = 0; i < 60; i++) engine._step(STEP);
 }
 
+// ----------------------------------------------- layout: arrows right, actions left
+{
+  const d = centreOf(dpad);
+  const j = centreOf(jumpBtn);
+  const s = centreOf(shootBtn);
+  assert(
+    'arrows sit on the RIGHT and JUMP/SHOOT on the LEFT',
+    d.x > j.x && d.x > s.x && s.x < j.x,
+    `dpad=${Math.round(d.x)} jump=${Math.round(j.x)} shoot=${Math.round(s.x)}`
+  );
+}
+
+// ------------------------------- a finger whose touchstart never arrived
+{
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  for (let i = 0; i < 30; i++) engine._step(STEP);
+
+  const rc = centreOf(btnRight);
+  const jc = centreOf(jumpBtn);
+  pointer(dpad, 'pointerdown', { id: 91, x: rc.x, y: rc.y }); // finger A on ▶
+  for (let i = 0; i < 20; i++) engine._step(STEP);
+
+  // Finger B lands on JUMP but its touchstart never reaches us (browser quirk).
+  // Finger A jitters -> its touchmove carries the full `touches` list, so B is
+  // discovered and the jump fires on that very event.
+  const moveA = new Touch({
+    identifier: 91,
+    target: dpad,
+    clientX: rc.x - 2,
+    clientY: rc.y + 1,
+    pageX: rc.x - 2,
+    pageY: rc.y + 1
+  });
+  const fingerB = new Touch({
+    identifier: 92,
+    target: jumpBtn,
+    clientX: jc.x,
+    clientY: jc.y,
+    pageX: jc.x,
+    pageY: jc.y
+  });
+  activeTouches.set(92, fingerB);
+  dpad.dispatchEvent(
+    new TouchEvent('touchmove', {
+      bubbles: true,
+      cancelable: true,
+      touches: [moveA, fingerB],
+      targetTouches: [moveA],
+      changedTouches: [moveA]
+    })
+  );
+  assert('a finger whose touchstart was lost is still picked up', engine.player.vy > 10, `vy=${engine.player.vy.toFixed(1)}`);
+  assert('and the running arrow keeps working', engine.keys.right === true);
+  pointer(window, 'pointerup', { id: 92, x: jc.x, y: jc.y });
+  pointer(window, 'pointerup', { id: 91, x: rc.x, y: rc.y });
+  for (let i = 0; i < 120; i++) engine._step(STEP);
+
+  // Holding JUMP must not re-fire the impulse every frame (no rocket jumps)
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  for (let i = 0; i < 30; i++) engine._step(STEP);
+  pointer(jumpBtn, 'pointerdown', { id: 93, x: jc.x, y: jc.y });
+  const v1 = engine.player.vy;
+  for (let i = 0; i < 12; i++) engine._step(STEP);
+  const v2 = engine.player.vy;
+  assert('holding JUMP fires exactly one impulse', v1 > 10 && v2 < v1, `v1=${v1.toFixed(1)} v2=${v2.toFixed(1)}`);
+  pointer(window, 'pointerup', { id: 93, x: jc.x, y: jc.y });
+  for (let i = 0; i < 120; i++) engine._step(STEP);
+}
+
 // ------------------------------------------------------------ viewport lock
 {
   const unlock = lockViewport(window, document);
@@ -620,7 +702,7 @@ assert(
   const single = new Event('touchmove', { bubbles: true, cancelable: true });
   Object.defineProperty(single, 'touches', { value: [{}] });
   document.dispatchEvent(single);
-  assert('one-finger drags are left alone', single.defaultPrevented === false);
+  assert('one-finger drags are left alone', single.defaultPrevented === false, 'touches=' + JSON.stringify([...activeTouches.keys()]) + ' keys=' + JSON.stringify(engine.keys));
 
   const dbl = new MouseEvent('dblclick', { bubbles: true, cancelable: true });
   document.dispatchEvent(dbl);
