@@ -147,6 +147,14 @@ assert(
   sizes.every((r) => r.width >= 48 && r.height >= 48),
   sizes.map((r) => `${Math.round(r.width)}x${Math.round(r.height)}`).join(' ')
 );
+if (window.innerWidth > 720 && window.innerHeight > 520) {
+  // Tablet layout: keys must be big enough for a child's finger
+  assert(
+    'tablet arrow keys are kids-sized (>= 68 px each)',
+    sizes.every((r) => r.width >= 68 && r.height >= 68),
+    sizes.map((r) => `${Math.round(r.width)}x${Math.round(r.height)}`).join(' ')
+  );
+}
 assert(
   'the pad lays the arrows out like a d-pad (up above, down below, left/right beside)',
   centreOf(btnUp).y < centreOf(btnRight).y &&
