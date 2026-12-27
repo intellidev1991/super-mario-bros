@@ -3,6 +3,7 @@ import { LEVELS, WORLDS_META, STAGES_PER_WORLD } from './game/levels.js';
 import { MarioEngine } from './game/engine.js';
 import { detectTouchDevice, setupTouchControls } from './game/touch.js';
 import { lockViewport } from './game/viewport.js';
+import { appVersion } from './game/version.js';
 import {
   createHudCache,
   setTextCached,
@@ -116,6 +117,12 @@ function setGameplayChrome(visible) {
 
 function updateMuteIcon() {
   btnMute.textContent = sound.muted ? '🔇' : '🔊';
+}
+
+/** Build stamp in the main-menu footer (injected by Vite at build time). */
+function showBuildVersion() {
+  const el = document.getElementById('app-version');
+  if (el) el.textContent = `build ${appVersion()}`;
 }
 
 function updateTitleUI() {
@@ -288,6 +295,7 @@ function openTitle() {
   hideAllOverlays();
   setGameplayChrome(false);
   updateTitleUI();
+  showBuildVersion();
   titleOverlay.classList.remove('hidden');
   engine.setState('menu');
 }
@@ -423,6 +431,7 @@ engine.loadLevel(LEVELS[currentLevelIndex]);
 engine.setState('menu');
 updateTitleUI();
 updateMuteIcon();
+showBuildVersion();
 
 // Deep links (handy for testing and for jumping straight into a stage):
 //   ?level=42  → start that level        ?roadmap=1 → open the world map

@@ -234,6 +234,8 @@ export class MarioEngine {
 
     // Input state
     this.keys = { left: false, right: false, jump: false, run: false, down: false };
+    // Touch pads have no analog tilt: they get a brisker walk, never the full sprint
+    this.touchSpeedScale = 1;
     this.jumpBufferTimer = 0;
     this.jumpHoldTimer = 0;
     this.coyoteTimer = 0;
@@ -451,13 +453,18 @@ export class MarioEngine {
   /**
    * D-pad style touch input: every arrow is an independent on/off press, so
    * holding ◀ while tapping JUMP (or sliding from ◀ to ▶) never glitches.
-   * Holding a horizontal arrow sprints — the pad has no analog tilt to lean with.
+   *
+   * Touch does NOT auto-sprint: the keyboard sprint (11.2) was too fast to
+   * control on a tablet — Mario overran ledges before the jump could be tapped.
+   * Holding an arrow instead gives a 9 % brisker walk (8.9), which still clears
+   * the widest gap in the game (8.1) with room to spare.
    */
   setTouchDirection(dir, active) {
     if (dir !== 'left' && dir !== 'right' && dir !== 'down') return;
     this.keys[dir] = !!active;
     if (dir === 'left' || dir === 'right') {
-      this.keys.run = this.keys.left || this.keys.right;
+      this.keys.run = false;
+      this.touchSpeedScale = this.keys.left || this.keys.right ? 1.09 : 1;
     }
   }
 
@@ -494,6 +501,14 @@ export class MarioEngine {
     return false;
   }
 
+  /** Surface height of the water pool Mario is in (null when he is dry). */
+  _waterTopAt(p) {
+    for (const wz of this.waterZones) {
+      if (p.x >= wz.x1 && p.x <= wz.x2 && p.y + 0.35 <= wz.yTop && p.y >= wz.yBottom - 1) return wz.yTop;
+    }
+    return null;
+  }
+
   /** Launches the jump impulse (shared by the button press and the buffered path). */
   _startJump(p) {
     p.vy = p.isBig ? 19.6 : 18.8;
@@ -517,8 +532,12 @@ export class MarioEngine {
     const p = this.player;
     if (!p || this.state !== 'playing' || p.dead || p.flagSlide || p.onVine) return;
     if (p.inWater) {
-      // In water the jump is a swim stroke — give it immediately as well
-      p.vy = Math.max(p.vy, 9.6);
+      // In water the jump is a swim stroke — give it immediately as well.
+      // Close to the surface it becomes a proper leap so Mario can hop out of
+      // a pool onto the bank instead of bobbing in it.
+      const top = this._waterTopAt(p);
+      const leap = top !== null && p.y + 0.35 >= top - 0.9;
+      p.vy = Math.max(p.vy, leap ? 12.6 : 9.6);
       this.jumpBufferTimer = 0;
       this.jumpHoldTimer = 0.07;
       sound.playJump(false);
@@ -2421,7 +2440,7 @@ export class MarioEngine {
     // Horizontal movement — crisp traction & air braking so descending pipes never slides into pits!
     // Snow packs are slick and rain is slightly slick (season / weather physics).
     const traction = inWater ? 1 : this.tractionScale;
-    const maxSpeed = inWater ? 5.8 : this.keys.run ? 11.2 : 8.2;
+    const maxSpeed = inWater ? 5.8 : this.keys.run ? 11.2 : 8.2 * this.touchSpeedScale;
     const accel = inWater ? 26 : (p.grounded ? 56 : 36) * (0.62 + 0.38 * traction);
     const friction = inWater ? 22 : (p.grounded ? 60 : 20) * traction;
 
@@ -2444,15 +2463,17 @@ export class MarioEngine {
     p.vx = THREE.MathUtils.clamp(p.vx, -maxSpeed, maxSpeed);
 
     // Coyote time & jump buffer
-    if (p.grounded) this.coyoteTimer = 0.12;
+    if (p.grounded) this.coyoteTimer = 0.16;
     else this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
 
     if (this.jumpBufferTimer > 0) this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
 
     if (inWater) {
-      // Swim upward stroke anytime you press Jump in water!
+      // Swim upward stroke anytime you press Jump in water! Near the surface it
+      // turns into a leap that carries Mario out onto the bank.
       if (this.jumpBufferTimer > 0) {
-        p.vy = 9.2;
+        const top = this._waterTopAt(p);
+        p.vy = top !== null && p.y + 0.35 >= top - 0.9 ? 12.6 : 9.2;
         this.jumpBufferTimer = 0;
         sound.playJump(false);
         this._spawnParticles(p.x, p.y + 0.5, 0xe0f2fe, 4, 2.2);

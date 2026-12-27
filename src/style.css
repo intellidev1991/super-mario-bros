@@ -515,8 +515,28 @@ body,
 
 .title-footer {
   margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   font-size: 12px;
   color: rgba(203, 213, 225, 0.72);
+}
+
+/* Build stamp on the main menu (e.g. v1.0.0 · d027112 · 2026-12-27) */
+.app-version {
+  font-family: var(--font-pixel);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: rgba(226, 232, 240, 0.82);
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.5);
+  white-space: nowrap;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* Roadmap */

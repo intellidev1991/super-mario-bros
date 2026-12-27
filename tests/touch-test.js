@@ -3,6 +3,7 @@ import { MarioEngine } from '../src/game/engine.js';
 import { LEVELS } from '../src/game/levels.js';
 import { detectTouchDevice, setupTouchControls } from '../src/game/touch.js';
 import { lockViewport } from '../src/game/viewport.js';
+import { appVersion } from '../src/game/version.js';
 import {
   createHudCache,
   setTextCached,
@@ -121,6 +122,12 @@ function centreOf(el) {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }
 
+// ------------------------------------------------------------------ version
+{
+  const v = appVersion();
+  assert('build version is available for the main menu', typeof v === 'string' && v.length > 0 && (v.charAt(0) === 'v' || v === 'dev'), v);
+}
+
 // ------------------------------------------------------------------ visibility
 ui.setVisible(true);
 assert('overlay becomes visible when the level starts', root.classList.contains('hidden') === false);
@@ -148,7 +155,7 @@ assert(
   const right = centreOf(btnRight);
   pointer(dpad, 'pointerdown', { id: 1, x: right.x, y: right.y });
   assert('pressing ▶ walks right', engine.keys.right === true && engine.keys.left === false);
-  assert('pressing a direction sprints (no analog tilt on a keypad)', engine.keys.run === true);
+  assert('touch steering never engages the keyboard sprint', engine.keys.run === false && engine.touchSpeedScale > 1);
   assert('pressed arrow lights up', btnRight.classList.contains('pressed'));
   assert('first touch unlocks audio', gestures >= 1, `gestures=${gestures}`);
 
@@ -217,10 +224,10 @@ assert(
 {
   const right = centreOf(btnRight);
   pointer(dpad, 'pointerdown', { id: 61, x: right.x, y: right.y });
-  assert('holding ▶ starts running', engine.keys.right === true && engine.keys.run === true);
+  assert('holding ▶ moves right at brisk-walk speed (no sprint)', engine.keys.right === true && engine.keys.run === false && engine.touchSpeedScale > 1);
   // A few pixels of thumb drift toward the middle of the pad must not drop it
   for (let i = 1; i <= 5; i++) pointer(dpad, 'pointermove', { id: 61, x: right.x - i * 3, y: right.y - i * 2 });
-  assert('thumb jitter keeps ▶ held (no flicker)', engine.keys.right === true && engine.keys.run === true, `right=${engine.keys.right}`);
+  assert('thumb jitter keeps ▶ held (no flicker)', engine.keys.right === true && engine.touchSpeedScale > 1, `right=${engine.keys.right}`);
   // Sliding the thumb clearly onto ◀ still switches keys
   const left = centreOf(btnLeft);
   pointer(dpad, 'pointermove', { id: 61, x: left.x, y: left.y });
@@ -555,6 +562,45 @@ assert(
   document.elementFromPoint = realEfp;
   Element.prototype.getBoundingClientRect = realRect;
   assert('pressing keys performs zero layout reads (no forced reflow)', layoutReads === 0, 'reads=' + layoutReads);
+  for (let i = 0; i < 60; i++) engine._step(STEP);
+}
+
+// ------------------------- the puddle-jump failure, end to end (1-1 water pit)
+{
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  engine.enemies.length = 0;
+  engine.player.x = 47;
+  engine.player.y = 0;
+  engine.player.vx = 0;
+  engine.player.vy = 0;
+  engine.player.grounded = true;
+  for (let i = 0; i < 20; i++) engine._step(STEP);
+
+  const rc = centreOf(btnRight);
+  const jc = centreOf(jumpBtn);
+  pointer(dpad, 'pointerdown', { id: 80, x: rc.x, y: rc.y }); // hold ▶
+  let guard = 0;
+  while (engine.player.x < 50.4 && guard++ < 240) engine._step(STEP); // run to the pit lip (52)
+
+  pointer(jumpBtn, 'pointerdown', { id: 81, x: jc.x, y: jc.y }); // tap JUMP
+  assert('pit jump: lift-off is instant on the press', engine.player.vy > 10, `vy=${engine.player.vy.toFixed(1)}`);
+
+  let crossed = false;
+  for (let i = 0; i < 120; i++) {
+    engine._step(STEP);
+    if (engine.player.x > 56.4 && engine.player.grounded && engine.player.y >= -0.05) {
+      crossed = true;
+      break;
+    }
+  }
+  pointer(window, 'pointerup', { id: 81, x: jc.x, y: jc.y });
+  pointer(window, 'pointerup', { id: 80, x: rc.x, y: rc.y });
+  assert(
+    'pit jump: holding ▶ + tapping JUMP clears the water pit (never falls in)',
+    crossed === true && engine.player.inWater === false,
+    `x=${engine.player.x.toFixed(1)} y=${engine.player.y.toFixed(2)} inWater=${engine.player.inWater}`
+  );
   for (let i = 0; i < 60; i++) engine._step(STEP);
 }
 

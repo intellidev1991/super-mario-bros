@@ -540,9 +540,9 @@ engine.state = 'playing';
   assert('touch ◀ steers left', engine.keys.left === true && engine.keys.right === false);
   engine.setTouchDirection('left', false);
   engine.setTouchDirection('right', true);
-  assert('touch ▶ steers right and sprints', engine.keys.right === true && engine.keys.run === true);
+  assert('touch ▶ steers right at brisk-walk speed (no keyboard sprint)', engine.keys.right === true && engine.keys.run === false && engine.touchSpeedScale > 1);
   engine.setTouchDirection('right', false);
-  assert('releasing ▶ stops sprinting', engine.keys.right === false && engine.keys.run === false);
+  assert('releasing ▶ restores the normal walk speed', engine.keys.right === false && engine.touchSpeedScale === 1);
   engine.setTouchDirection('down', true);
   assert('touch ▼ presses down (secret pipes)', engine.keys.down === true && engine.keys.left === false && engine.keys.right === false);
   engine.setTouchDirection('down', false);
@@ -1102,7 +1102,11 @@ engine.state = 'playing';
   };
   park(engine, magicPickup.x, magicPickup.y + 0.1);
   steps(engine, 20);
+  // Any boon announces itself with a popup; some (e.g. FULL HEARTS at max HP)
+  // leave no measurable change, so the popup is the reliable signal.
+  const boonPopup = popups.some((t) => /MAGIC STAR|1-UP|COINS|BULLETS|HEARTS/.test(t));
   const boonFired =
+    boonPopup ||
     engine.lives > boonBefore.lives ||
     engine.coins >= boonBefore.coins + 10 ||
     engine.bullets > boonBefore.bullets ||
@@ -1186,10 +1190,54 @@ engine.state = 'playing';
   engine.coyoteTimer = 0;
   engine.requestJump();
   assert('a jump press in water gives an instant swim stroke', engine.player.vy > 9, `vy=${engine.player.vy.toFixed(1)}`);
+
+  // Near the surface the stroke becomes a leap that carries Mario out of the pool
+  engine.player.x = 54;
+  engine.player.y = 1.1;
+  engine.player.vy = 0;
+  engine.player.inWater = true;
+  engine.requestJump();
+  assert('a surface jump leaps out of the water', engine.player.vy > 12, `vy=${engine.player.vy.toFixed(1)}`);
+  // ...while deep water stays a normal stroke
+  engine.player.y = -2;
+  engine.player.vy = 0;
+  engine.requestJump();
+  assert('deep water keeps the weaker swim stroke', engine.player.vy > 9 && engine.player.vy < 10.5, `vy=${engine.player.vy.toFixed(1)}`);
   // fresh level so the following tests start from a clean state
   engine.loadLevel(LEVELS[0], {});
   engine.state = 'playing';
   steps(engine, 40);
+
+  // Touch steering is slower than the keyboard sprint (it overran ledges)
+  engine.enemies.length = 0;
+  engine.setTouchDirection('right', true);
+  assert('the touch pad never engages the keyboard sprint', engine.keys.run === false && engine.touchSpeedScale > 1);
+  steps(engine, 50);
+  assert(
+    'touch top speed is a controllable brisk walk (8.5 - 9.2)',
+    engine.player.vx > 8.5 && engine.player.vx <= 9.2,
+    `vx=${engine.player.vx.toFixed(2)}`
+  );
+  engine.setTouchDirection('right', false);
+  assert('releasing the arrow restores the walking speed', engine.touchSpeedScale === 1);
+
+  // ...and it still clears the widest gap in the whole campaign
+  const widest = Math.max(
+    ...LEVELS.flatMap((l) => l.groundSegments.slice(1).map((s, i) => s.x1 - l.groundSegments[i].x2))
+  );
+  const airTime = (2 * 18.8) / 38;
+  assert('touch speed still clears the widest gap (8.8 vs 8.1)', 8.2 * 1.09 * airTime > widest, `${(8.2 * 1.09 * airTime).toFixed(2)} vs ${widest.toFixed(2)}`);
+
+  // Keyboard sprint is untouched
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  engine.enemies.length = 0;
+  engine.keys.run = true;
+  engine.keys.right = true;
+  steps(engine, 50);
+  assert('keyboard sprint still reaches 11+ speed', engine.player.vx > 11, `vx=${engine.player.vx.toFixed(2)}`);
+  engine.keys.run = false;
+  engine.keys.right = false;
 
   // A press is never swallowed, even if the key state was left "held"
   engine.keys.jump = true;
