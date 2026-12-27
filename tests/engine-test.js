@@ -1151,6 +1151,54 @@ engine.state = 'playing';
   assert('1-1 itself was lengthened', LEVELS[0].flagX > 110, 'flagX=' + LEVELS[0].flagX);
 }
 
+// --------------------------------------------------- instant jump / tap feel
+{
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  steps(engine, 40); // land on the ground
+  assert('Mario is grounded before the jump test', engine.player.grounded === true);
+
+  // A jump request (what every touch JUMP press calls) lifts off on the same tick
+  engine.requestJump();
+  assert(
+    'requestJump lifts off instantly (no frame delay)',
+    engine.player.vy > 10 && engine.player.grounded === false,
+    `vy=${engine.player.vy.toFixed(1)} grounded=${engine.player.grounded}`
+  );
+  engine.keys.jump = false; // finger lifted immediately -> a tap
+  steps(engine, 6);
+  assert(
+    'a quick tap still rises like a real hop',
+    engine.player.vy > 8 && engine.player.y > 0.05,
+    `vy=${engine.player.vy.toFixed(1)} y=${engine.player.y.toFixed(2)}`
+  );
+  steps(engine, 90);
+  assert('Mario lands again after the tap hop', engine.player.grounded === true);
+
+  // A press is never swallowed, even if the key state was left "held"
+  engine.keys.jump = true;
+  engine.jumpBufferTimer = 0;
+  engine.requestJump();
+  assert('a stuck jump key cannot swallow a new request', engine.player.vy > 10 && engine.player.grounded === false);
+  engine.keys.jump = false;
+  steps(engine, 100);
+
+  // Buffered jump: pressing just before landing fires on touchdown
+  engine.player.y = 0.9;
+  engine.player.vy = -6;
+  engine.player.grounded = false;
+  engine.coyoteTimer = 0;
+  engine.requestJump(); // no impulse mid-air, only the buffer
+  assert(
+    'a mid-air press is buffered, not wasted',
+    engine.jumpBufferTimer > 0 && engine.player.vy < 0,
+    `buffer=${engine.jumpBufferTimer.toFixed(2)}`
+  );
+  steps(engine, 14);
+  assert('the buffered jump fires the moment Mario lands', engine.player.vy > 5 && engine.player.y > 0.1, `vy=${engine.player.vy.toFixed(1)}`);
+  engine.keys.jump = false;
+  steps(engine, 100);
+}
 
 let chainOk = true;
 for (let i = 0; i < 12; i++) {

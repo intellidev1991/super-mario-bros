@@ -167,6 +167,82 @@ assert(
   assert('Mario lands again after the touch jump', engine.player.grounded === true);
 }
 
+// ------------------------------------------------- jump latency (regression)
+{
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  for (let i = 0; i < 40; i++) engine._step(STEP); // settle on the ground
+  const up = centreOf(btnUp);
+
+  // 1. JUMP starts the jump on the very press event — no waiting for a frame
+  pointer(jumpBtn, 'pointerdown', { id: 51, x: 10, y: 10 });
+  assert(
+    'JUMP starts the jump instantly (same tick, no frame delay)',
+    engine.player.vy > 10 && engine.player.grounded === false,
+    `vy=${engine.player.vy.toFixed(1)}`
+  );
+  pointer(window, 'pointerup', { id: 51, x: 10, y: 10 });
+  for (let i = 0; i < 100; i++) engine._step(STEP);
+
+  // 2. ▲ behaves exactly the same
+  pointer(dpad, 'pointerdown', { id: 52, x: up.x, y: up.y });
+  assert(
+    '▲ starts the jump instantly too',
+    engine.player.vy > 10 && engine.player.grounded === false,
+    `vy=${engine.player.vy.toFixed(1)}`
+  );
+  pointer(window, 'pointerup', { id: 52, x: up.x, y: up.y });
+  for (let i = 0; i < 100; i++) engine._step(STEP);
+
+  // 3. A press is never swallowed, even when keys.jump was left stuck "held"
+  engine.keys.jump = true; // e.g. a release that never arrived
+  engine.jumpBufferTimer = 0;
+  pointer(jumpBtn, 'pointerdown', { id: 53, x: 10, y: 10 });
+  assert(
+    'a stuck jump key cannot swallow the next press',
+    engine.player.vy > 10 && engine.player.grounded === false,
+    `vy=${engine.player.vy.toFixed(1)}`
+  );
+  pointer(window, 'pointerup', { id: 53, x: 10, y: 10 });
+  assert('that press also releases cleanly', engine.keys.jump === false);
+  for (let i = 0; i < 100; i++) engine._step(STEP);
+
+  // 4. iOS fires lostpointercapture right after pointerdown: it must NOT end the hold
+  pointer(jumpBtn, 'pointerdown', { id: 54, x: 10, y: 10 });
+  jumpBtn.dispatchEvent(new PointerEvent('lostpointercapture', { bubbles: true, pointerId: 54 }));
+  assert(
+    'lostpointercapture does not cut the jump hold short',
+    engine.keys.jump === true && jumpBtn.classList.contains('pressed'),
+    `jump=${engine.keys.jump} pressed=${jumpBtn.classList.contains('pressed')}`
+  );
+  pointer(window, 'pointerup', { id: 54, x: 10, y: 10 });
+  assert('lifting the finger anywhere ends the hold', engine.keys.jump === false && jumpBtn.classList.contains('pressed') === false);
+  for (let i = 0; i < 100; i++) engine._step(STEP);
+
+  // 5. No dead spots: touching between the arrows still snaps to the closest one
+  const padMid = centreOf(dpad);
+  pointer(dpad, 'pointerdown', { id: 55, x: padMid.x, y: padMid.y });
+  const anyDir = engine.keys.left || engine.keys.right || engine.keys.down || engine.keys.jump;
+  assert('the arrow pad has no dead spots between the keys', anyDir === true);
+  pointer(window, 'pointerup', { id: 55, x: padMid.x, y: padMid.y });
+  assert('release clears every direction again', engine.keys.left === false && engine.keys.right === false && engine.keys.down === false && engine.keys.jump === false);
+  for (let i = 0; i < 60; i++) engine._step(STEP);
+
+  // 6. Tapping while running still jumps (jump + move together, one tick)
+  const right = centreOf(btnRight);
+  pointer(dpad, 'pointerdown', { id: 56, x: right.x, y: right.y });
+  for (let i = 0; i < 10; i++) engine._step(STEP);
+  pointer(jumpBtn, 'pointerdown', { id: 57, x: 10, y: 10 });
+  assert(
+    'a JUMP tap while holding ▶ jumps on the same tick',
+    engine.player.vy > 10 && engine.keys.right === true,
+    `vy=${engine.player.vy.toFixed(1)} right=${engine.keys.right}`
+  );
+  pointer(window, 'pointerup', { id: 57, x: 10, y: 10 });
+  pointer(window, 'pointerup', { id: 56, x: right.x, y: right.y });
+  for (let i = 0; i < 120; i++) engine._step(STEP);
+}
+
 // ------------------------------------------------------------------ SHOOT
 {
   engine.bullets = 3;

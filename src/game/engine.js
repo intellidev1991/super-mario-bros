@@ -231,6 +231,7 @@ export class MarioEngine {
     // Input state
     this.keys = { left: false, right: false, jump: false, run: false, down: false };
     this.jumpBufferTimer = 0;
+    this.jumpHoldTimer = 0;
     this.coyoteTimer = 0;
 
     // Player physics — tuned so Mario easily clears pipes & bonks y=4 blocks!
@@ -373,10 +374,8 @@ export class MarioEngine {
         this.throwBullet();
       }
       if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
-        if (!this.keys.jump) {
-          this.jumpBufferTimer = 0.14;
-        }
-        this.keys.jump = true;
+        if (!e.repeat && !this.keys.jump) this.requestJump();
+        else this.keys.jump = true;
       }
       if (e.code === 'KeyP' || e.code === 'Escape') {
         if (this.callbacks.onTogglePause) this.callbacks.onTogglePause();
@@ -437,8 +436,8 @@ export class MarioEngine {
     this.keys.left = left;
     this.keys.right = right;
     this.keys.down = down;
-    if (jump && !this.keys.jump) this.jumpBufferTimer = 0.14;
-    this.keys.jump = jump;
+    if (jump && !this.keys.jump) this.requestJump();
+    else this.keys.jump = jump;
     if (run && !this.keys.run && this.state === 'playing') this.throwBullet();
     this.keys.run = run;
     if (start && !this._padStart && this.callbacks.onTogglePause) this.callbacks.onTogglePause();
@@ -458,12 +457,34 @@ export class MarioEngine {
     }
   }
 
+  /**
+   * Instant jump request for a FRESH press (touch button, arrow pad, key, pad).
+   * Always buffers — even when the previous jump state is still marked held, so a
+   * press can never be swallowed — and applies the impulse right away when Mario
+   * is standing on something, so a touch jump starts on the very same tick with
+   * zero frame delay.
+   */
+  requestJump() {
+    this.jumpBufferTimer = 0.18;
+    this.keys.jump = true;
+    const p = this.player;
+    if (!p || this.state !== 'playing' || p.dead || p.flagSlide || p.inWater || p.onVine) return;
+    if (p.grounded || this.coyoteTimer > 0) {
+      p.vy = p.isBig ? 19.6 : 18.8;
+      p.grounded = false;
+      p.onPlatform = null;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
+      this.jumpHoldTimer = 0.07; // a tap still gets a readable hop
+      sound.playJump(p.isBig);
+    }
+  }
+
   setTouchInput(action, active) {
     if (action === 'jump') {
-      if (active && !this.keys.jump) {
-        this.jumpBufferTimer = 0.14;
-      }
-      this.keys.jump = active;
+      // A press is always a fresh jump request; releasing just ends the hold
+      if (active) this.requestJump();
+      else this.keys.jump = false;
     } else if (action === 'run') {
       if (active && !this.keys.run && this.state === 'playing') {
         this.throwBullet();
@@ -2403,12 +2424,15 @@ export class MarioEngine {
         p.onPlatform = null;
         this.coyoteTimer = 0;
         this.jumpBufferTimer = 0;
+        this.jumpHoldTimer = 0.07; // a tap still gets a readable hop
         sound.playJump(p.isBig);
       }
 
-      // Variable jump height gravity
+      // Variable jump height gravity — a freshly started jump keeps full gravity
+      // for a few frames, so even the quickest tap still reads as a real jump.
+      if (this.jumpHoldTimer > 0) this.jumpHoldTimer = Math.max(0, this.jumpHoldTimer - dt);
       let g = gravity;
-      if (p.vy > 0 && !this.keys.jump) g = gravity * 1.55;
+      if (p.vy > 0 && !this.keys.jump && this.jumpHoldTimer <= 0) g = gravity * 1.55;
       else if (p.vy < 0) g = gravity * 1.22;
       p.vy = Math.max(-26, p.vy - g * dt);
     }
