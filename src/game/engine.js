@@ -462,26 +462,69 @@ export class MarioEngine {
   }
 
   /**
+   * Is Mario standing on something right now? Deliberately tolerant: it probes
+   * the ground instead of trusting only the per-frame `grounded` flag, so a jump
+   * press can never be swallowed because the flag was a frame out of date.
+   */
+  _isStanding(p) {
+    if (p.grounded) return true;
+    if (p.vy > 1.5 || p.vy < -2.5) return false; // clearly rising / falling
+    for (const s of this._solidsNear(p.x, p.halfW)) {
+      if (s.blockRef?.broken) continue;
+      const overlapX = Math.min(p.x + p.halfW, s.x2) - Math.max(p.x - p.halfW, s.x1);
+      if (overlapX > 0.02 && p.y >= s.y2 - 0.16 && p.y <= s.y2 + 0.22) return true;
+    }
+    for (const pl of this.platforms) {
+      if (p.x + p.halfW > pl.x1 && p.x - p.halfW < pl.x2 && p.y >= pl.y - 0.16 && p.y <= pl.y + 0.22) return true;
+    }
+    for (const rp of this.ramps) {
+      const xa = Math.min(rp.x1, rp.x2);
+      const xb = Math.max(rp.x1, rp.x2);
+      if (p.x + p.halfW < xa || p.x - p.halfW > xb) continue;
+      const t = Math.min(1, Math.max(0, (p.x - rp.x1) / (rp.x2 - rp.x1 || 1)));
+      const surface = rp.y1 + (rp.y2 - rp.y1) * t;
+      if (p.y >= surface - 0.16 && p.y <= surface + 0.25) return true;
+    }
+    for (const mp of this.movingPlatforms) {
+      const top = mp.y + mp.h / 2;
+      if (p.x + p.halfW > mp.x - mp.w / 2 && p.x - p.halfW < mp.x + mp.w / 2 && p.y >= top - 0.16 && p.y <= top + 0.25) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Launches the jump impulse (shared by the button press and the buffered path). */
+  _startJump(p) {
+    p.vy = p.isBig ? 19.6 : 18.8;
+    p.grounded = false;
+    p.onPlatform = null;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.jumpHoldTimer = 0.07; // a tap still gets a readable hop
+    sound.playJump(p.isBig);
+  }
+
+  /**
    * Instant jump request for a FRESH press (touch button, arrow pad, key, pad).
-   * Always buffers — even when the previous jump state is still marked held, so a
-   * press can never be swallowed — and applies the impulse right away when Mario
-   * is standing on something, so a touch jump starts on the very same tick with
-   * zero frame delay.
+   * Always buffers — even when the previous jump state is still marked held, so
+   * a press can never be swallowed — and applies the impulse on the same event
+   * whenever Mario is standing on anything (probed, not just the cached flag).
    */
   requestJump() {
-    this.jumpBufferTimer = 0.18;
+    this.jumpBufferTimer = 0.25;
     this.keys.jump = true;
     const p = this.player;
-    if (!p || this.state !== 'playing' || p.dead || p.flagSlide || p.inWater || p.onVine) return;
-    if (p.grounded || this.coyoteTimer > 0) {
-      p.vy = p.isBig ? 19.6 : 18.8;
-      p.grounded = false;
-      p.onPlatform = null;
-      this.coyoteTimer = 0;
+    if (!p || this.state !== 'playing' || p.dead || p.flagSlide || p.onVine) return;
+    if (p.inWater) {
+      // In water the jump is a swim stroke — give it immediately as well
+      p.vy = Math.max(p.vy, 9.6);
       this.jumpBufferTimer = 0;
-      this.jumpHoldTimer = 0.07; // a tap still gets a readable hop
-      sound.playJump(p.isBig);
+      this.jumpHoldTimer = 0.07;
+      sound.playJump(false);
+      return;
     }
+    if (this.coyoteTimer > 0 || this._isStanding(p)) this._startJump(p);
   }
 
   setTouchInput(action, active) {
@@ -2320,7 +2363,7 @@ export class MarioEngine {
       const nearVine = this._vineAt(p.x, p.y, p.height);
       if (p.onVine) {
         if (nearVine === null) p.onVine = null;
-      } else if (nearVine && (this.keys.jump || this.keys.down) && p.grounded === false) {
+      } else if (nearVine && (this.keys.jump || this.keys.down) && p.grounded === false && this.jumpHoldTimer <= 0) {
         p.onVine = nearVine;
         p.vx = 0;
         p.vy = 0;
@@ -2422,15 +2465,7 @@ export class MarioEngine {
       }
     } else {
       // High, snappy NES jump (4.65+ tiles high!)
-      if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
-        p.vy = p.isBig ? 19.6 : 18.8;
-        p.grounded = false;
-        p.onPlatform = null;
-        this.coyoteTimer = 0;
-        this.jumpBufferTimer = 0;
-        this.jumpHoldTimer = 0.07; // a tap still gets a readable hop
-        sound.playJump(p.isBig);
-      }
+      if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) this._startJump(p);
 
       // Variable jump height gravity — a freshly started jump keeps full gravity
       // for a few frames, so even the quickest tap still reads as a real jump.

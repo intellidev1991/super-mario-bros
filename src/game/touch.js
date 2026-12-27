@@ -95,6 +95,9 @@ export function setupTouchControls(
 
   window.addEventListener('resize', invalidate);
   window.addEventListener('orientationchange', invalidate);
+  // Mobile browsers shift the layout when the URL bar slides away
+  window.addEventListener('scroll', invalidate, true);
+  document.addEventListener('visibilitychange', invalidate);
 
   const inBox = (r, x, y, slack) =>
     !!r && x >= r.left - slack && x <= r.right + slack && y >= r.top - slack && y <= r.bottom + slack;
@@ -141,19 +144,22 @@ export function setupTouchControls(
   /** Mirrors the current pointer state onto the engine + button highlights. */
   const syncAll = () => {
     const dirs = new Set();
-    let jumping = false;
+    let upArrowDown = false;
+    let jumpButtonDown = false;
     for (const p of pointers.values()) {
-      if (p.kind === 'jump') jumping = true;
-      else if (p.kind === 'pad' && p.dir === 'up') jumping = true;
+      if (p.kind === 'jump') jumpButtonDown = true;
+      else if (p.kind === 'pad' && p.dir === 'up') upArrowDown = true;
       else if (p.kind === 'pad' && p.dir) dirs.add(p.dir);
     }
     engine.setTouchDirection('left', dirs.has('left'));
     engine.setTouchDirection('right', dirs.has('right'));
     engine.setTouchDirection('down', dirs.has('down'));
+    // Each control lights up only for its own finger: JUMP never flashes ▲
     for (const btn of arrows) {
-      btn.classList.toggle('pressed', btn.dataset.dir === 'up' ? jumping : dirs.has(btn.dataset.dir));
+      btn.classList.toggle('pressed', btn.dataset.dir === 'up' ? upArrowDown : dirs.has(btn.dataset.dir));
     }
-    if (jumpBtn) jumpBtn.classList.toggle('pressed', jumping);
+    if (jumpBtn) jumpBtn.classList.toggle('pressed', jumpButtonDown);
+    const jumping = jumpButtonDown || upArrowDown;
     if (jumpWasHeld !== jumping) {
       jumpWasHeld = jumping;
       if (jumping === false) engine.setTouchInput('jump', false);
@@ -169,8 +175,18 @@ export function setupTouchControls(
   };
 
   /** A fresh finger went down somewhere on the overlay. */
-  const down = (id, x, y) => {
-    const hit = hitRole(x, y);
+  const down = (id, x, y, target) => {
+    let hit = hitRole(x, y);
+    if (!hit && target && target.closest) {
+      // Geometry fallback only — the target is consulted last, never first,
+      // because browsers may retarget a second finger's event.
+      if (jumpBtn && target.closest('#touch-jump-btn')) hit = { kind: 'jump' };
+      else if (shootBtn && target.closest('#touch-shoot-btn')) hit = { kind: 'shoot' };
+      else {
+        const b = target.closest('.dpad-btn');
+        if (b && b.dataset.dir) hit = { kind: 'pad', dir: b.dataset.dir };
+      }
+    }
     if (!hit) return;
     if (hit.kind === 'jump') {
       // Jump on the press itself — never waits for a release or a frame
@@ -217,7 +233,7 @@ export function setupTouchControls(
     (e) => {
       e.preventDefault();
       notify();
-      for (const t of e.changedTouches) down(t.identifier, t.clientX, t.clientY);
+      for (const t of e.changedTouches) down(t.identifier, t.clientX, t.clientY, t.target);
     },
     { passive: false }
   );
@@ -244,7 +260,7 @@ export function setupTouchControls(
       if (e.pointerType === 'touch') return; // fingers are handled above
       e.preventDefault();
       notify();
-      down(e.pointerId, e.clientX, e.clientY);
+      down(e.pointerId, e.clientX, e.clientY, e.target);
     });
     root.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') return;

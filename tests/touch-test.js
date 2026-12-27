@@ -336,7 +336,64 @@ assert(
   pointer(window, 'pointerup', { id: 60, x: right.x, y: right.y });
   for (let i = 0; i < 60; i++) engine._step(STEP);
 
-  // 9. Mouse / pen (desktop with ?touch=1) still works through pointer events
+  // 9. JUMP must not light up the ▲ arrow (each key shows only its own presses)
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  for (let i = 0; i < 40; i++) engine._step(STEP);
+  pointer(jumpBtn, 'pointerdown', { id: 63, x: jc.x, y: jc.y });
+  assert(
+    'pressing JUMP lights JUMP only (never the ▲ arrow)',
+    jumpBtn.classList.contains('pressed') === true && btnUp.classList.contains('pressed') === false,
+    `jump=${jumpBtn.classList.contains('pressed')} up=${btnUp.classList.contains('pressed')}`
+  );
+  pointer(window, 'pointerup', { id: 63, x: jc.x, y: jc.y });
+  for (let i = 0; i < 100; i++) engine._step(STEP);
+  const upC = centreOf(btnUp);
+  pointer(dpad, 'pointerdown', { id: 64, x: upC.x, y: upC.y });
+  assert(
+    'pressing ▲ lights ▲ only (never the JUMP button)',
+    btnUp.classList.contains('pressed') === true && jumpBtn.classList.contains('pressed') === false,
+    `jump=${jumpBtn.classList.contains('pressed')} up=${btnUp.classList.contains('pressed')}`
+  );
+  pointer(window, 'pointerup', { id: 64, x: upC.x, y: upC.y });
+  for (let i = 0; i < 100; i++) engine._step(STEP);
+
+  // 10. THE RUNNING-JUMP FAILURE: hold ▶ at sprint speed, tap JUMP → Mario must
+  //     actually leave the ground (not just buffer) within a couple of frames.
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  for (let i = 0; i < 30; i++) engine._step(STEP);
+  pointer(dpad, 'pointerdown', { id: 65, x: right.x, y: right.y });
+  for (let i = 0; i < 30; i++) engine._step(STEP); // build up to full sprint
+  const yBefore = engine.player.y;
+  pointer(jumpBtn, 'pointerdown', { id: 66, x: jc.x, y: jc.y });
+  assert('running jump: velocity applied on the press', engine.player.vy > 10, `vy=${engine.player.vy.toFixed(1)}`);
+  let peak = engine.player.y;
+  for (let i = 0; i < 24; i++) {
+    engine._step(STEP);
+    peak = Math.max(peak, engine.player.y);
+  }
+  assert(
+    'running jump: Mario really leaves the ground while sprinting',
+    peak > yBefore + 1.5 && engine.keys.right === true,
+    `peak=${peak.toFixed(2)} right=${engine.keys.right}`
+  );
+  pointer(window, 'pointerup', { id: 66, x: jc.x, y: jc.y });
+  pointer(window, 'pointerup', { id: 65, x: right.x, y: right.y });
+  for (let i = 0; i < 120; i++) engine._step(STEP);
+
+  // 11. A ground probe (not the stale grounded flag) decides the instant jump
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  for (let i = 0; i < 30; i++) engine._step(STEP);
+  engine.player.grounded = false; // simulate a stale flag
+  engine.coyoteTimer = 0;
+  engine.player.vy = 0;
+  engine.requestJump();
+  assert('a stale grounded flag cannot swallow the jump', engine.player.vy > 10, `vy=${engine.player.vy.toFixed(1)}`);
+  for (let i = 0; i < 120; i++) engine._step(STEP);
+
+  // 12. Mouse / pen (desktop with ?touch=1) still works through pointer events
   engine.loadLevel(LEVELS[0], {});
   engine.state = 'playing';
   for (let i = 0; i < 40; i++) engine._step(STEP);

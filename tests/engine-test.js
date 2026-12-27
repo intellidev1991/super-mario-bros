@@ -1175,11 +1175,31 @@ engine.state = 'playing';
   steps(engine, 90);
   assert('Mario lands again after the tap hop', engine.player.grounded === true);
 
+  // In water the jump is a swim stroke — also applied on the press itself
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  engine.player.x = 54; // inside the 1-1 water pit
+  engine.player.y = 0;
+  engine.player.vy = 0;
+  engine.player.grounded = false;
+  engine.player.inWater = true;
+  engine.coyoteTimer = 0;
+  engine.requestJump();
+  assert('a jump press in water gives an instant swim stroke', engine.player.vy > 9, `vy=${engine.player.vy.toFixed(1)}`);
+  // fresh level so the following tests start from a clean state
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  steps(engine, 40);
+
   // A press is never swallowed, even if the key state was left "held"
   engine.keys.jump = true;
   engine.jumpBufferTimer = 0;
   engine.requestJump();
-  assert('a stuck jump key cannot swallow a new request', engine.player.vy > 10 && engine.player.grounded === false);
+  assert(
+    'a stuck jump key cannot swallow a new request',
+    engine.player.vy > 10 && engine.player.grounded === false,
+    `vy=${engine.player.vy.toFixed(1)} grounded=${engine.player.grounded} y=${engine.player.y.toFixed(2)} x=${engine.player.x.toFixed(1)} inWater=${engine.player.inWater} onVine=${!!engine.player.onVine}`
+  );
   engine.keys.jump = false;
   steps(engine, 100);
 
