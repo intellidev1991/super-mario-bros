@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>touch-test</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+      <!-- Same markup as index.html so the real module is exercised -->
+      <div id="touch-controls" class="touch-controls hidden">
+        <div id="dpad" class="dpad" role="group" aria-label="Movement arrows">
+          <button id="dpad-up" class="dpad-btn dpad-up" data-dir="up" aria-label="Up / Jump">▲</button>
+          <button id="dpad-left" class="dpad-btn dpad-left" data-dir="left" aria-label="Left">◀</button>
+          <button id="dpad-right" class="dpad-btn dpad-right" data-dir="right" aria-label="Right">▶</button>
+          <button id="dpad-down" class="dpad-btn dpad-down" data-dir="down" aria-label="Down">▼</button>
+        </div>
+        <div class="touch-actions">
+          <button id="touch-shoot-btn" class="touch-btn touch-shoot">🍄</button>
+          <button id="touch-jump-btn" class="touch-btn touch-jump">JUMP</button>
+        </div>
+      </div>
+    </div>
+    <pre id="results">running…</pre>
+    <script type="module" src="./touch-test.js"></script>
+  </body>
+</html>

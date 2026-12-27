@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>engine-test</title>
+  </head>
+  <body>
+    <pre id="results">running…</pre>
+    <script>
+      window.addEventListener('error', (e) => {
+        const el = document.getElementById('results');
+        el.textContent += '\n\nERROR: ' + (e.error && e.error.stack ? e.error.stack : e.message);
+        document.title = 'ERROR';
+      });
+    </script>
+    <script type="module" src="./engine-test.js"></script>
+  </body>
+</html>

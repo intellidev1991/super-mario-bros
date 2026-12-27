@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>touch preview</title>
+  </head>
+  <body>
+    <div id="app">
+      <div style="position: fixed; inset: 0; background: linear-gradient(#5c94fc, #9ecbff)"></div>
+      <div id="touch-controls" class="touch-controls">
+        <div id="dpad" class="dpad" role="group" aria-label="Movement arrows">
+          <button id="dpad-up" class="dpad-btn dpad-up" data-dir="up">▲</button>
+          <button id="dpad-left" class="dpad-btn dpad-left" data-dir="left">◀</button>
+          <button id="dpad-right" class="dpad-btn dpad-right pressed" data-dir="right">▶</button>
+          <button id="dpad-down" class="dpad-btn dpad-down" data-dir="down">▼</button>
+        </div>
+        <div class="touch-actions">
+          <button id="touch-shoot-btn" class="touch-btn touch-shoot pressed">🍄</button>
+          <button id="touch-jump-btn" class="touch-btn touch-jump">JUMP</button>
+        </div>
+      </div>
+    </div>
+    <script type="module">
+      import '../src/style.css';
+
+      const pre = document.createElement('pre');
+      pre.id = 'metrics';
+      const r = (el) => {
+        const b = el.getBoundingClientRect();
+        return `${Math.round(b.left)}..${Math.round(b.right)} (w=${Math.round(b.width)})`;
+      };
+      pre.textContent =
+        `vw=${window.innerWidth} vh=${window.innerHeight}\n` +
+        `controls ${r(document.getElementById('touch-controls'))}\n` +
+        `dpad ${r(document.getElementById('dpad'))}\n` +
+        `actions ${r(document.querySelector('.touch-actions'))}\n` +
+        `jump ${r(document.getElementById('touch-jump-btn'))}\n` +
+        `shoot ${r(document.getElementById('touch-shoot-btn'))}`;
+      document.body.appendChild(pre);
+    </script>
+  </body>
+</html>

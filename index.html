@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="format-detection" content="telephone=no" />
+    <title>Super Mario Bros. — Classic 2D (Three.js)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Press+Start+2P&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Floating Score / Coin Popups -->
+      <div id="floating-text-layer" aria-hidden="true"></div>
+
+      <!-- In-Game HUD -->
+      <header id="hud" class="hud hidden">
+        <div class="hud-group">
+          <div class="hud-pill sandclock-pill" title="Remaining Time">
+            <svg class="hourglass-svg" viewBox="0 0 24 30" width="18" height="22" aria-hidden="true">
+              <rect x="2" y="1" width="20" height="3" rx="1" fill="#facc15" />
+              <rect x="2" y="26" width="20" height="3" rx="1" fill="#facc15" />
+              <path d="M5 4 H19 L13 15 L19 26 H5 L11 15 Z" fill="rgba(255,255,255,0.14)" stroke="#fde68a" stroke-width="1.4" />
+              <polygon id="sand-top" points="6,5 18,5 12,14" fill="#fbbf24" />
+              <line x1="12" y1="14" x2="12" y2="25" stroke="#fcd34d" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.85" />
+              <polygon id="sand-bottom" points="12,25 12,25 12,25" fill="#f59e0b" />
+            </svg>
+            <span id="hud-time" class="hud-value">300</span>
+          </div>
+          <div class="hud-pill">
+            <span class="hud-label">SCORE</span>
+            <span id="hud-score" class="hud-value">000000</span>
+          </div>
+          <div class="hud-pill coin-pill">
+            <span class="coin-icon">●</span>
+            <span id="hud-coins" class="hud-value">00</span>
+          </div>
+          <div class="hud-pill">
+            <span class="hud-label">WORLD</span>
+            <span id="hud-world" class="hud-value">1-1</span>
+          </div>
+          <div class="hud-pill hearts-pill" title="Health Hearts (5 hits per life)">
+            <span id="hud-hearts" class="hearts-row">♥♥♥♥♥</span>
+          </div>
+          <div class="hud-pill lives-pill">
+            <span class="hud-label">LIVES</span>
+            <span id="hud-lives" class="hud-value">3</span>
+          </div>
+          <div class="hud-pill bullets-pill" title="Mushroom Bullets (Press Shift to throw!)">
+            <span class="bullet-icon">🍄</span>
+            <span id="hud-bullets" class="hud-value">03</span>
+          </div>
+          <div class="hud-pill stars-pill">
+            <span class="star-icon">★</span>
+            <span id="hud-stars" class="hud-value">0/3</span>
+          </div>
+          <div id="hud-invincible" class="hud-pill invincible-pill hidden" title="Star Power">
+            <span class="star-icon">🌟</span>
+            <span id="hud-invincible-time" class="hud-value">0.0</span>
+          </div>
+          <div id="hud-boss" class="hud-pill boss-pill hidden" title="Boss Health">
+            <span class="hud-label">BOSS</span>
+            <span id="hud-boss-hp" class="hud-value">5/5</span>
+          </div>
+        </div>
+        <div class="hud-actions">
+          <button id="btn-mute" class="icon-btn" title="Mute / Unmute (M)" aria-label="Toggle audio">🔊</button>
+          <button id="btn-roadmap-hud" class="icon-btn" title="World Roadmap" aria-label="Open roadmap">🗺️</button>
+          <button id="btn-restart-hud" class="icon-btn" title="Restart Level (R)" aria-label="Restart level">↺</button>
+          <button id="btn-pause" class="icon-btn" title="Pause (P / Esc)" aria-label="Pause game">⏸</button>
+        </div>
+
+        <!-- Level path progress (0–100 %) -->
+        <div id="level-progress" class="level-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Level progress">
+          <span class="lp-end" aria-hidden="true">🏁</span>
+          <div class="lp-track">
+            <div id="lp-fill" class="lp-fill"></div>
+            <span id="lp-mario" class="lp-mario" aria-hidden="true">🍄</span>
+          </div>
+          <span id="lp-label" class="lp-label">0%</span>
+        </div>
+      </header>
+
+      <!-- Subtle Controls Bar during Play -->
+      <div id="controls-hint" class="controls-hint hidden">
+        <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> Move</span>
+        <span><kbd>Space</kbd> / <kbd>W</kbd> / <kbd>↑</kbd> Jump (Hold higher)</span>
+        <span><kbd>Shift</kbd> / <kbd>⌘</kbd> Run / Fire 🍄</span>
+        <span><kbd>R</kbd> Retry</span>
+        <span><kbd>P</kbd> Pause</span>
+      </div>
+
+      <!-- Touch Controls (tablet / mobile): 4 arrow keys + jump + shoot -->
+      <div id="touch-controls" class="touch-controls hidden">
+        <div id="dpad" class="dpad" role="group" aria-label="Movement arrows">
+          <button id="dpad-up" class="dpad-btn dpad-up" data-dir="up" aria-label="Up / Jump">▲</button>
+          <button id="dpad-left" class="dpad-btn dpad-left" data-dir="left" aria-label="Left">◀</button>
+          <button id="dpad-right" class="dpad-btn dpad-right" data-dir="right" aria-label="Right">▶</button>
+          <button id="dpad-down" class="dpad-btn dpad-down" data-dir="down" aria-label="Down">▼</button>
+        </div>
+        <div class="touch-actions">
+          <button id="touch-shoot-btn" class="touch-btn touch-shoot" aria-label="Shoot mushroom">🍄</button>
+          <button id="touch-jump-btn" class="touch-btn touch-jump" aria-label="Jump">JUMP</button>
+        </div>
+      </div>
+
+      <!-- Title Overlay -->
+      <section id="title-overlay" class="overlay">
+        <div class="title-card">
+          <div class="badge">CLASSIC 2D • THREE.JS</div>
+          <h1 class="game-title">
+            <span class="title-super">SUPER</span>
+            <span class="title-mario">MARIO <span class="title-3d">BROS.</span></span>
+          </h1>
+          <p class="subtitle">Classic 2D nostalgia • 300 levels across 20 worlds • 5 hearts • Crack eggs for 🍄 bullets!</p>
+
+          <div id="save-summary" class="save-summary hidden"></div>
+
+          <div class="menu-buttons">
+            <button id="btn-continue" class="btn btn-primary hidden">▶ CONTINUE</button>
+            <button id="btn-start" class="btn btn-primary">▶ PLAY</button>
+            <button id="btn-roadmap" class="btn btn-secondary">🗺️ WORLD ROADMAP</button>
+            <button id="btn-motion" class="btn btn-ghost">🎬 REDUCED MOTION: OFF</button>
+            <button id="btn-reset-save" class="btn btn-ghost hidden">↺ RESET PROGRESS</button>
+          </div>
+          <div class="title-footer">
+            <span>Progress auto-saves in your browser</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- World Roadmap Overlay -->
+      <section id="roadmap-overlay" class="overlay hidden">
+        <div class="roadmap-card">
+          <div class="roadmap-header">
+            <div>
+              <h2 class="panel-title">WORLD ROADMAP</h2>
+              <p class="panel-subtitle">Complete stages to unlock the next world &amp; earn all 3 ★ per level.</p>
+            </div>
+            <div class="roadmap-stats">
+              <div class="stat-chip">★ <span id="roadmap-total-stars">0</span>/900</div>
+              <div class="stat-chip">● <span id="roadmap-total-coins">0</span></div>
+              <div class="stat-chip">HI <span id="roadmap-highscore">0</span></div>
+            </div>
+          </div>
+
+          <div id="roadmap-world-tabs" class="world-tabs"></div>
+
+          <div class="roadmap-map" id="roadmap-map">
+            <div class="roadmap-map-inner">
+              <svg class="roadmap-paths" viewBox="0 0 1000 420" preserveAspectRatio="none" id="roadmap-svg"></svg>
+              <div id="roadmap-nodes" class="roadmap-nodes"></div>
+            </div>
+          </div>
+
+          <div class="roadmap-legend">
+            <span class="legend-item"><i class="dot dot-completed"></i> Completed</span>
+            <span class="legend-item"><i class="dot dot-unlocked"></i> Unlocked</span>
+            <span class="legend-item"><i class="dot dot-locked"></i> Locked</span>
+            <span class="legend-item">★ Stars saved automatically</span>
+          </div>
+
+          <div class="roadmap-actions">
+            <button id="btn-roadmap-back" class="btn btn-secondary">← BACK</button>
+            <button id="btn-roadmap-play" class="btn btn-primary">PLAY SELECTED</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pause Overlay -->
+      <section id="pause-overlay" class="overlay hidden">
+        <div class="modal-card">
+          <h2 class="panel-title">PAUSED</h2>
+          <p class="panel-subtitle" id="pause-level-label">World 1-1</p>
+          <div class="menu-buttons">
+            <button id="btn-resume" class="btn btn-primary">▶ RESUME</button>
+            <button id="btn-pause-restart" class="btn btn-secondary">↺ RESTART LEVEL</button>
+            <button id="btn-pause-roadmap" class="btn btn-secondary">🗺️ WORLD ROADMAP</button>
+            <button id="btn-pause-menu" class="btn btn-ghost">⌂ MAIN MENU</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Level Complete Overlay -->
+      <section id="complete-overlay" class="overlay hidden">
+        <div class="modal-card celebrate">
+          <div class="badge badge-gold" id="complete-badge">STAGE CLEAR!</div>
+          <h2 class="panel-title" id="complete-title">WORLD 1-1</h2>
+          <div class="stars-display" id="complete-stars">☆☆☆</div>
+          <div class="results-grid">
+            <div class="result-item">
+              <span class="result-label">LEVEL SCORE</span>
+              <span class="result-value" id="complete-score">0</span>
+            </div>
+            <div class="result-item">
+              <span class="result-label">COINS</span>
+              <span class="result-value" id="complete-coins">0</span>
+            </div>
+            <div class="result-item">
+              <span class="result-label">TIME BONUS</span>
+              <span class="result-value" id="complete-bonus">0</span>
+            </div>
+            <div class="result-item">
+              <span class="result-label">BEST SCORE</span>
+              <span class="result-value" id="complete-best">0</span>
+            </div>
+          </div>
+          <p class="saved-notice">✓ Progress saved to continue anytime</p>
+          <div class="menu-buttons">
+            <button id="btn-next-level" class="btn btn-primary">NEXT WORLD →</button>
+            <button id="btn-complete-retry" class="btn btn-secondary">↺ REPLAY</button>
+            <button id="btn-complete-roadmap" class="btn btn-secondary">🗺️ ROADMAP</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Game Over Overlay -->
+      <section id="gameover-overlay" class="overlay hidden">
+        <div class="modal-card gameover">
+          <div class="badge badge-red">OUT OF LIVES</div>
+          <h2 class="panel-title">GAME OVER</h2>
+          <p class="panel-subtitle" id="gameover-info">Your unlocked worlds &amp; best scores are saved.</p>
+          <div class="menu-buttons">
+            <button id="btn-gameover-retry" class="btn btn-primary">↺ TRY AGAIN</button>
+            <button id="btn-gameover-roadmap" class="btn btn-secondary">🗺️ WORLD ROADMAP</button>
+            <button id="btn-gameover-menu" class="btn btn-ghost">⌂ MAIN MENU</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Toast Notification -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
