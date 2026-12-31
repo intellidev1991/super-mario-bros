@@ -18,7 +18,7 @@ map), `?touch=1` (force the touch pad on desktop).
 ## Quality gates
 
 ```bash
-scripts/run-tests.sh             # engine (203) + touch (88) suites, headless Chrome
+scripts/run-tests.sh             # engine (223) + touch (88) suites, headless Chrome
 node scripts/check-levels.mjs    # level integrity across all 300 stages
 scripts/screenshot.sh "?level=0&touch=1" /tmp/hud.png 520,760
 ```

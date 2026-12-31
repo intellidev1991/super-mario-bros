@@ -5,7 +5,7 @@ const issues = [];
 const flag = (lvl, msg) => issues.push(`[${lvl.id}] ${msg}`);
 
 const maxJump = 4.65; // 18.8^2 / (2*38)
-const stats = { eggs: 0, chests: 0, platforms: 0, cacti: 0, blades: 0, starCoins: 0 };
+const stats = { eggs: 0, chests: 0, platforms: 0, walkways: 0, ladders: 0, cacti: 0, blades: 0, starCoins: 0 };
 
 const segTopAt = (lvl, x) => {
   for (const s of lvl.groundSegments) if (x >= s.x1 && x <= s.x2) return s.top;
@@ -113,12 +113,43 @@ for (const lvl of LEVELS) {
     }
   }
 
+  // 6b. upper-road walkways need a ladder that starts on the road and ends on the deck
+  for (const pl of lvl.platforms || []) {
+    if (!pl.walkway) continue;
+    stats.walkways++;
+    const top = segTopAt(lvl, (pl.x1 + pl.x2) / 2);
+    if (top === null) {
+      flag(lvl, `walkway [${pl.x1.toFixed(1)},${pl.x2.toFixed(1)}] over a pit`);
+      continue;
+    }
+    const rise = pl.y - top;
+    if (rise < 4.0 || rise > 6.2) flag(lvl, `walkway rise out of range: ${rise.toFixed(2)}`);
+    if (pl.x2 - pl.x1 < 7.0) flag(lvl, `walkway too short: ${(pl.x2 - pl.x1).toFixed(2)}`);
+    const ladders = (lvl.ladders || []).filter((ld) => ld.x >= pl.x1 && ld.x <= pl.x2 && Math.abs(ld.top - (pl.y + 0.9)) < 0.01);
+    if (!ladders.length) flag(lvl, `walkway [${pl.x1.toFixed(1)},${pl.x2.toFixed(1)}] has no ladder`);
+    // No solid block may cut the deck (blocks are 1 unit tall: y .. y+1)
+    for (const b of lvl.blocks) {
+      if (b.x + 0.5 > pl.x1 && b.x - 0.5 < pl.x2 && b.y + 1 > pl.y - 0.45 && b.y < pl.y + 1.6) {
+        flag(lvl, `walkway [${pl.x1.toFixed(1)},${pl.x2.toFixed(1)}] clips block x=${b.x} y=${b.y}`);
+      }
+    }
+  }
+  for (const ld of lvl.ladders || []) {
+    stats.ladders++;
+    if (segTopAt(lvl, ld.x) === null) flag(lvl, `ladder@${ld.x.toFixed(1)} over a pit`);
+    const deck = (lvl.platforms || []).find(
+      (pl) => pl.walkway && ld.x >= pl.x1 && ld.x <= pl.x2 && Math.abs(ld.top - (pl.y + 0.9)) < 0.01
+    );
+    if (!deck) flag(lvl, `ladder@${ld.x.toFixed(1)} leads nowhere`);
+    if (ld.top - ld.bottom < 3.2) flag(lvl, `ladder@${ld.x.toFixed(1)} too short`);
+  }
+
   // 7. seasonal / weather metadata sanity
   const stage = lvl.stage;
   const expect = {
     2: ['autumn', 'day', 'clear'],
     3: ['snow', 'day', 'clear'],
-    4: ['normal', 'night', 'clear'],
+    4: ['normal', 'sunset', 'clear'],
     5: ['normal', 'day', 'rain']
   };
   if (expect[stage] && lvl.index !== 0) {
@@ -132,6 +163,8 @@ for (const lvl of LEVELS) {
 console.log('levels:', LEVELS.length, JSON.stringify(stats));
 console.log('variation coverage:', {
   night: LEVELS.filter((l) => l.timeOfDay === 'night').length,
+  sunset: LEVELS.filter((l) => l.timeOfDay === 'sunset').length,
+  snowmen: LEVELS.reduce((a, l) => a + (l.snowmen || []).length, 0),
   rainy: LEVELS.filter((l) => l.weather === 'rain').length,
   autumn: LEVELS.filter((l) => l.season === 'autumn').length,
   snow: LEVELS.filter((l) => l.season === 'snow').length

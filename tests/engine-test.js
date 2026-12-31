@@ -1,6 +1,7 @@
 import { MarioEngine } from '../src/game/engine.js';
 import { LEVELS } from '../src/game/levels.js';
 import { SPRITE_BOUNDS } from '../src/game/textures.js';
+import { sound } from '../src/game/audio.js';
 
 const out = [];
 let failed = 0;
@@ -256,6 +257,9 @@ engine.state = 'playing';
   if (bladeLevelIdx >= 0) {
     engine.loadLevel(LEVELS[bladeLevelIdx], {});
     engine.state = 'playing';
+    // Isolate the hazard under test — a wandering enemy next to the blade would
+    // otherwise decide the outcome instead of the blade itself.
+    engine.enemies = [];
     const blade = engine.hazards.find((h) => h.type === 'blade');
     blade.phase = 0;
     blade.x = blade.originX;
@@ -421,19 +425,21 @@ engine.state = 'playing';
 }
 
 // ------------------------------------------------------------ night atmosphere
-engine.loadLevel(LEVELS[3], {});
+const NIGHT_IDX = LEVELS.findIndex((l) => l.timeOfDay === 'night');
+engine.loadLevel(LEVELS[NIGHT_IDX], {});
 engine.state = 'playing';
 {
   assert('night level has twinkling stars', !!engine.skyStarsA && !!engine.skyStarsB);
   assert('night level has a moon', !!engine.moonMesh);
   assert('night level has fireflies', engine.fireflies.length === 16, `n=${engine.fireflies.length}`);
-  assert('night sky colour is dark', LEVELS[3].skyColor < 0x203050, `sky=0x${LEVELS[3].skyColor.toString(16)}`);
+  assert('night sky colour is dark', LEVELS[NIGHT_IDX].skyColor < 0x203050, `sky=0x${LEVELS[NIGHT_IDX].skyColor.toString(16)}`);
   const beforeX = engine.skyStarsA.material.opacity;
   steps(engine, 20);
   assert('sky layer follows the camera', approx(engine.skyGroup.position.x, engine.camera.position.x, 0.001));
   assert('stars twinkle', engine.skyStarsA.material.opacity !== beforeX);
   const undergroundNight = LEVELS.findIndex((l) => l.timeOfDay === 'night' && l.theme === 'underground');
-  assert('every world has night stages', LEVELS.filter((l) => l.timeOfDay === 'night').length === 60, String(LEVELS.filter((l) => l.timeOfDay === 'night').length));
+  const nightCount = LEVELS.filter((l) => l.timeOfDay === 'night').length;
+  assert('night stays rare: at most 3 per world (kids\u2019 game)', nightCount === 40 && nightCount / 20 <= 3, String(nightCount));
   if (undergroundNight >= 0) {
     engine.loadLevel(LEVELS[undergroundNight], {});
     engine.state = 'playing';
@@ -843,7 +849,8 @@ engine.state = 'playing';
 // ------------------------------------------------------------- atmosphere pass
 {
   const sunsetIdx = LEVELS.findIndex((l) => l.timeOfDay === 'sunset');
-  assert('stage 6 of every world is a sunset', sunsetIdx === 5 && LEVELS[sunsetIdx].skyGradient.length === 2, 'idx=' + sunsetIdx);
+  assert('stage 6 of every world is a sunset', LEVELS[5].timeOfDay === 'sunset' && LEVELS[5].skyGradient.length === 2, 'idx=5');
+  assert('stage 4 is an evening instead of a night', LEVELS[3].timeOfDay === 'sunset' && sunsetIdx === 3, 'idx=' + sunsetIdx);
   engine.loadLevel(LEVELS[sunsetIdx], {});
   engine.state = 'playing';
   assert('sunset uses a gradient sky and a sun disc', engine.scene.background && engine.scene.background.isTexture === true && Boolean(engine.sunMesh));
@@ -923,7 +930,8 @@ engine.state = 'playing';
   // climbing vine
   engine.loadLevel(LEVELS[0], {});
   engine.state = 'playing';
-  assert('1-1 has a climbable vine over its first gap', engine.vines.length === 1 && Math.abs(engine.vines[0].x - 29.6) < 0.1, 'n=' + engine.vines.length);
+  const firstVines = engine.vines.filter((v) => !v.ladder);
+  assert('1-1 has a climbable vine over its first gap', firstVines.length === 1 && Math.abs(firstVines[0].x - 29.6) < 0.1, 'n=' + firstVines.length);
   park(engine, 29.6, 3.0);
   engine.keys.jump = true;
   steps(engine, 10);
@@ -941,6 +949,72 @@ engine.state = 'playing';
   engine._step(STEP);
   assert('pressing sideways lets go with a hop', engine.player.onVine === null && engine.player.vx > 1);
   engine.keys.right = false;
+}
+
+// ------------------------------------------- ladders + upper-road walkways
+{
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  engine.enemies = [];
+  const ladder = engine.vines.find((v) => v.ladder);
+  assert('1-1 ships a ladder up to the walkway', !!ladder, 'climbables=' + engine.vines.length);
+  const deck = engine.platforms.find((p) => Math.abs(p.y - 5.0) < 0.05 && p.x2 - p.x1 > 6);
+  assert('1-1 has an upper-road walkway deck', !!deck, deck ? `${deck.x1.toFixed(1)}-${deck.x2.toFixed(1)}` : 'none');
+
+  if (ladder && deck) {
+    engine.player.onVine = null;
+    park(engine, ladder.x, 0);
+    engine.keys.jump = true;
+    steps(engine, 24);
+    assert('ladder can be taken from the ground', engine.player.onVine === ladder, 'y=' + engine.player.y.toFixed(2));
+    steps(engine, 100);
+    const climbed = engine.player.y;
+    assert('climbing a ladder lifts Mario above the deck', climbed > deck.y - 0.2, climbed.toFixed(2) + ' deck=' + deck.y);
+    engine.keys.jump = false;
+    engine.keys.right = true;
+    steps(engine, 8);
+    engine.keys.right = false;
+    steps(engine, 50);
+    assert(
+      'stepping off the ladder lands on the walkway',
+      engine.player.grounded && approx(engine.player.y, deck.y, 0.06),
+      'y=' + engine.player.y.toFixed(3) + ' deck=' + deck.y
+    );
+  }
+
+  // Every generated level keeps ladders consistent with its walkways
+  let ladderless = 0;
+  for (const lvl of LEVELS) {
+    for (const ld of lvl.ladders || []) {
+      const host = (lvl.platforms || []).find(
+        (pl) => pl.walkway && ld.x >= pl.x1 && ld.x <= pl.x2 && Math.abs(ld.top - (pl.y + 0.9)) < 0.01
+      );
+      if (!host) ladderless++;
+    }
+  }
+  assert('every ladder ends on a walkway deck', ladderless === 0, 'bad=' + ladderless);
+}
+
+// --------------------------------- viewport sync + WebGL context recovery
+{
+  engine.loadLevel(LEVELS[0], {});
+  engine.state = 'playing';
+  const ok = engine._syncViewport();
+  assert('viewport sync succeeds and keeps a finite frustum', ok && Number.isFinite(engine.camera.right) && engine.camera.right > 0.5, `right=${engine.camera.right}`);
+  assert(
+    'frustum aspect matches the measured viewport',
+    approx((engine.camera.right - engine.camera.left) / (engine.camera.top - engine.camera.bottom), engine.viewW / engine.viewH, 0.001),
+    `${engine.viewW}x${engine.viewH}`
+  );
+  // A lost/restored GPU context must re-upload textures (the "road vanished" tablet bug)
+  const refreshed = engine._refreshGraphics();
+  assert('graphics refresh re-uploads textures', refreshed > 0, 'textures=' + refreshed);
+  assert('context-loss flags start cleared', engine._contextLost === false);
+  // Simulated loss/restore cycle
+  engine._onContextLost({ preventDefault() {} });
+  assert('context loss marks the renderer as suspended', engine._contextLost === true);
+  engine._onContextRestored();
+  assert('context restore re-syncs the viewport and bitmap state', engine._contextLost === false && engine.viewW > 1);
 }
 
 // ------------------------------------------ ramps, secret clues and banana trees
@@ -1268,6 +1342,40 @@ engine.state = 'playing';
   steps(engine, 100);
 }
 
+// ------------------------------------------------- winter snowmen + music toggle
+{
+  const snowy = LEVELS.filter((l) => l.season === 'snow');
+  assert('every winter stage places three snowmen', snowy.length > 0 && snowy.every((l) => (l.snowmen || []).length === 3), 'stages=' + snowy.length);
+
+  const snowLvl = snowy[0];
+  engine.loadLevel(snowLvl, {});
+  engine.state = 'playing';
+  assert(
+    'the engine spawns snowmen as pickups with their own sprite',
+    engine.snowmen.length === 3 && engine.snowmen[0].mesh.material.map === engine.mats.sprites.snowman,
+    'n=' + engine.snowmen.length
+  );
+  const s0 = engine.snowmen[0];
+  const scoreBefore = engine.score;
+  park(engine, s0.x, s0.y + 0.1);
+  steps(engine, 6);
+  assert('touching a snowman collects it for +500', s0.collected === true && engine.score >= scoreBefore + 500, `score=${engine.score}`);
+
+  // Music toggle is independent from the master mute switch
+  sound.setMuted(false);
+  sound.setMusicEnabled(true);
+  sound.startBGM('overworld', 'day');
+  assert('level music plays by default', sound.musicEnabled === true && sound.bgmTimer !== null);
+  sound.setMusicEnabled(false);
+  assert('switching music off stops the BGM loop', sound.musicEnabled === false && sound.bgmTimer === null);
+  sound.startBGM('overworld', 'day');
+  assert('a new level stays silent while music is off', sound.bgmTimer === null && sound.bgmPlaying === true);
+  sound.setMusicEnabled(true);
+  assert('switching music back on resumes the loop', sound.bgmTimer !== null);
+  sound.stopBGM();
+  sound.setMusicEnabled(true);
+}
+
 let chainOk = true;
 for (let i = 0; i < 12; i++) {
   engine.loadLevel(LEVELS[i], { keepBig: i % 2 === 0 });
@@ -1287,7 +1395,7 @@ assert('12 consecutive level loads run cleanly', chainOk);
   for (let i = 0; i < N; i++) engine._step(STEP);
   const perStepRain = (performance.now() - t0) / N;
 
-  engine.loadLevel(LEVELS[3], {});
+  engine.loadLevel(LEVELS[NIGHT_IDX], {});
   engine.state = 'playing';
   const t1 = performance.now();
   for (let i = 0; i < N; i++) engine._step(STEP);

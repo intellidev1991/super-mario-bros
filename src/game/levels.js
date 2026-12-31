@@ -97,7 +97,11 @@ function itemObstacleRanges(level, includeRamps = true) {
   for (const v of level.volcanoes) obs.push({ x1: v.x - 1.75, x2: v.x + 1.75 });
   for (const c of level.checkpoints) obs.push({ x1: c.x - 1.55, x2: c.x + 1.55 });
   for (const f of level.fireplaces) obs.push({ x1: f.x - 1.25, x2: f.x + 1.25 });
-  for (const pl of level.platforms) obs.push({ x1: pl.x1 - 0.55, x2: pl.x2 + 0.55 });
+  for (const pl of level.platforms) {
+    // Walkways live on the upper floor (~5 tiles up): they never hide road-level pickups
+    if (pl.walkway) continue;
+    obs.push({ x1: pl.x1 - 0.55, x2: pl.x2 + 0.55 });
+  }
   return obs;
 }
 
@@ -187,6 +191,48 @@ function placeSpecialItems(level) {
 
   level.eggs = eggs;
   level.treasures = treasures;
+
+  /**
+   * The pickups must visibly span the course. Crowded segments can pull every
+   * target into the middle, so as a final pass push the outermost pickups out
+   * to the extreme free spots on their side.
+   */
+  const spreadNow = () => {
+    const xs = [...eggs, ...treasures].map((i) => i.x);
+    return xs.length > 1 ? Math.max(...xs) - Math.min(...xs) : 0;
+  };
+  const extremeFree = (halfW, dir, minSpacing) => {
+    let best = null;
+    for (const [a, b] of freeIntervals(halfW, minSpacing)) {
+      const x = dir > 0 ? b : a;
+      if (best === null || (dir > 0 ? x > best : x < best)) best = x;
+    }
+    return best;
+  };
+  const all = [
+    ...eggs.map((e) => ({ ref: e, halfW: 0.72 })),
+    ...treasures.map((t) => ({ ref: t, halfW: 0.6 }))
+  ].sort((a, b) => a.ref.x - b.ref.x);
+
+  const moveOut = (entry, dir) => {
+    const pi = placed.findIndex((p) => Math.abs(p.x - entry.ref.x) < 0.001);
+    const removed = pi >= 0 ? placed.splice(pi, 1)[0] : null;
+    const x = extremeFree(entry.halfW, dir, 1.0);
+    const better = x !== null && (dir > 0 ? x > entry.ref.x + 0.01 : x < entry.ref.x - 0.01);
+    if (!better) {
+      if (removed) placed.push(removed);
+      return false;
+    }
+    entry.ref.x = x;
+    entry.ref.y = segmentTopAt(level, x) || 0;
+    placed.push({ x, halfW: entry.halfW });
+    return true;
+  };
+
+  if (all.length > 1 && spreadNow() < flag * 0.55) {
+    moveOut(all[0], -1);
+    if (spreadNow() < flag * 0.55) moveOut(all[all.length - 1], 1);
+  }
 }
 
 function platformObstacleRanges(level) {
@@ -280,6 +326,90 @@ function addElevatedPlatforms(level, rng) {
           break;
         }
       }
+    }
+  }
+}
+
+/**
+ * Upper-road walkways: long raised wooden bridges with ladders.
+ * They form a real second floor over the road (about 5 tiles up, above the low
+ * block row and below the high one) so the ground stays untouched — only the
+ * ladder needs a clear column to stand in.
+ */
+function addWalkways(level, rng) {
+  const segs = level.groundSegments;
+  if (segs.length < 2) return;
+  const diff = level.difficulty || 0;
+
+  // A ladder column must be free of tall ground obstacles
+  const columnBlocked = (x, top) =>
+    level.pipes.some((p) => Math.abs(p.x - x) < 1.6) ||
+    (level.bouncePads || []).some((b) => Math.abs(b.x - x) < 1.7) ||
+    (level.ramps || []).some((r) => x > Math.min(r.x1, r.x2) - 0.9 && x < Math.max(r.x1, r.x2) + 0.9) ||
+    level.blocks.some((b) => Math.abs(b.x - x) < 1.1 && b.y > top - 0.5 && b.y < top + 7.0) ||
+    (level.checkpoints || []).some((c) => Math.abs(c.x - x) < 2.0) ||
+    (level.fireplaces || []).some((f) => Math.abs(f.x - x) < 2.0) ||
+    (level.vines || []).some((v) => Math.abs(v.x - x) < 1.3) ||
+    (level.hazards || []).some((h) => Math.abs(h.x - x) < (h.radius || 1.5) + 1.5) ||
+    (level.volcanoes || []).some((v) => Math.abs(v.x - x) < 2.4);
+
+  const wants = 1 + (rng() > 0.45 ? 1 : 0) + (diff > 0.5 && rng() > 0.6 ? 1 : 0);
+  let placed = 0;
+
+  for (let s = 0; s < segs.length && placed < wants; s++) {
+    const seg = segs[s];
+    const isLast = s === segs.length - 1;
+    const lo = Math.max(seg.x1 + (s === 0 ? 12.0 : 2.6), (level.spawn.x || 2) + 8.5);
+    const hi = isLast ? Math.min(seg.x2 - 3.2, level.flagX - 6.0) : seg.x2 - 2.4;
+    if (hi - lo < 8.2) continue;
+
+    for (let attempt = 0; attempt < 40 && placed < wants; attempt++) {
+      const w = Math.min(hi - lo, 8.4 + rng() * 2.6);
+      const x1 = lo + rng() * Math.max(0, hi - lo - w);
+      const x2 = x1 + w;
+      const y = seg.top + 4.75 + rng() * 0.55;
+      // Never stack a walkway on top of a platform that is already up there
+      const clash = (level.platforms || []).some(
+        (pl) => pl.x1 < x2 + 0.9 && pl.x2 > x1 - 0.9 && Math.abs(pl.y - y) < 1.7
+      );
+      if (clash) continue;
+      // ... and never let the deck cut through a block row (blocks are 1 unit tall)
+      const blockClash = level.blocks.some(
+        (b) => b.x + 0.6 > x1 && b.x - 0.6 < x2 && b.y + 1 > y - 0.45 && b.y < y + 1.35
+      );
+      if (blockClash) continue;
+
+      // Ladder columns: one near the left end, an optional second on long spans
+      let ladderX = null;
+      for (let lx = x1 + 1.0; lx <= x2 - 1.0; lx += 0.5) {
+        if (!columnBlocked(lx, seg.top)) {
+          ladderX = lx;
+          break;
+        }
+      }
+      if (ladderX === null) continue;
+
+      level.platforms.push({ x1, x2, y, tier: 3, walkway: true });
+      level.ladders.push({ x: ladderX, top: y + 0.9, bottom: seg.top - 0.05, deckY: y });
+
+      if (w > 9.0) {
+        for (let lx = x2 - 1.0; lx > ladderX + 3.2; lx -= 0.5) {
+          if (!columnBlocked(lx, seg.top)) {
+            level.ladders.push({ x: lx, top: y + 0.9, bottom: seg.top - 0.05, deckY: y });
+            break;
+          }
+        }
+      }
+
+      // Coin line riding along the walkway + a star-coin slot above it
+      const n = Math.max(2, Math.round(w / 2.5));
+      for (let c = 0; c < n; c++) {
+        level.coins.push({ x: x1 + ((c + 0.5) / n) * w, y: y + 1.35 });
+      }
+      level.starCoinSlots.push({ x: (x1 + x2) / 2, y: y + 1.65 });
+
+      placed++;
+      break;
     }
   }
 }
@@ -516,18 +646,19 @@ function addHills(level, rng) {
     if (e.type === 'boss') blocked.push({ x1: e.minX - 2.0, x2: e.maxX + 2.0 });
   }
   const diff = level.difficulty || 0;
-  const maxHills = 1 + (rng() > 0.3 ? 1 : 0);
+  const maxHills = 2 + (rng() > 0.35 ? 1 : 0) + (diff > 0.5 && rng() > 0.6 ? 1 : 0);
   let placed = 0;
   for (let s = 0; s < segs.length && placed < maxHills; s++) {
-    if (rng() > 0.5) continue;
+    // Always try the first segment so every level gets at least one hill
+    if (placed > 0 && rng() > 0.5) continue;
     const seg = segs[s];
     const isLastSeg = s === segs.length - 1;
     const hi = isLastSeg ? Math.min(seg.x2 - 9.0, level.flagX - 3.2) : seg.x2 - 2.2;
     const runs = freeIntervalsInSegment(seg.x1 + (s === 0 ? 9.0 : 2.0), hi, blocked, 0.4);
     for (const [a2, b2] of runs) {
-      const span = Math.min(b2 - a2, 7.4);
+      const span = Math.min(b2 - a2, 8.4);
       if (span < 3.8) continue;
-      const h = 1.0 + Math.min(0.85, diff * 1.0);
+      const h = 1.2 + Math.min(1.0, diff * 1.1);
       const half = span / 2;
       const x0 = a2 + 0.4;
       const x3 = x0 + span;
@@ -585,6 +716,53 @@ function addMagicShrooms(level, rng) {
       placed++;
       break;
     }
+  }
+}
+
+/** Winter stages: three collectible snowmen scattered along the path. */
+function addSnowmen(level, rng) {
+  if (level.season !== 'snow') return;
+  const segs = level.groundSegments;
+  if (segs.length < 2) return;
+  const blocked = [];
+  for (const p of level.pipes) blocked.push({ x1: p.x - 1.3, x2: p.x + 1.3 });
+  for (const b of level.blocks) {
+    const top = segmentTopAt(level, b.x);
+    if (top === null) continue;
+    if (b.type === 'solid' || b.y - top < 5.2) blocked.push({ x1: b.x - 0.9, x2: b.x + 0.9 });
+  }
+  for (const c of level.checkpoints) blocked.push({ x1: c.x - 1.4, x2: c.x + 1.4 });
+  for (const f of level.fireplaces) blocked.push({ x1: f.x - 1.4, x2: f.x + 1.4 });
+  for (const v of level.volcanoes) blocked.push({ x1: v.x - 1.6, x2: v.x + 1.6 });
+  for (const rp of level.ramps || []) {
+    blocked.push({ x1: Math.min(rp.x1, rp.x2) - 0.4, x2: Math.max(rp.x1, rp.x2) + 0.4 });
+  }
+  for (const bp of level.bouncePads || []) blocked.push({ x1: bp.x - 1.2, x2: bp.x + 1.2 });
+  for (const it of [...(level.eggs || []), ...(level.treasures || []), ...(level.magicShrooms || [])]) {
+    blocked.push({ x1: it.x - 1.0, x2: it.x + 1.0 });
+  }
+  for (const e of level.enemies) blocked.push({ x1: e.x - 1.0, x2: e.x + 1.0 });
+
+  const wants = 3;
+  let placed = 0;
+  // Several passes: generous margins first, then tighter, so every winter stage
+  // always ends up with its three snowmen.
+  for (const [lo, hi, pad, minGap, attempts] of [[2.0, 2.2, 0.5, 1.0, 26], [1.2, 1.4, 0.3, 0.8, 26], [0.6, 0.8, 0.2, 0.7, 26]]) {
+    for (let a = 0; a < attempts && placed < wants; a++) {
+      const s = Math.floor(rng() * segs.length);
+      const seg = segs[Math.min(segs.length - 1, s)];
+      // Keep them ahead of the spawn point (x≈2) so nobody gobbles one at once
+      const runs = freeIntervalsInSegment(Math.max(8, seg.x1 + lo), seg.x2 - hi, blocked, pad);
+      for (const [a2, b2] of runs) {
+        if (b2 - a2 < minGap) continue;
+        const x = a2 + 0.4 + rng() * Math.max(0, b2 - a2 - 0.8);
+        level.snowmen.push({ x, y: seg.top });
+        blocked.push({ x1: x - 1.4, x2: x + 1.4 });
+        placed++;
+        break;
+      }
+    }
+    if (placed >= wants) break;
   }
 }
 
@@ -674,15 +852,18 @@ function fitEnemyPatrols(level) {
 }
 
 // Per-world sky palettes for the night / rainy / autumn variations
-const NIGHT_SKY = { overworld: 0x101a3a, underground: 0x05060f, sky: 0x0e1633, castle: 0x06050b };
-const RAIN_SKY = { overworld: 0x4a5b70, underground: 0x0a1120, sky: 0x51606e, castle: 0x14161c };
-const AUTUMN_SKY = { overworld: 0xe39a5b, underground: 0x1a0f0a, sky: 0xdc9a63, castle: 0x2a1206 };
+const NIGHT_SKY = { overworld: 0x101a3a, underground: 0x16203a, sky: 0x0e1633, castle: 0x241c31 };
+// Rainy days are still daytime: keep the sky a bright storm grey‑blue (and the
+// indoor themes a lit cave / hall instead of black) so young players never
+// mistake a rainy or indoor stage for night.
+const RAIN_SKY = { overworld: 0x9cb8d4, underground: 0x25334c, sky: 0xa2bdd6, castle: 0x30293a };
+const AUTUMN_SKY = { overworld: 0xe39a5b, underground: 0x2a1c14, sky: 0xdc9a63, castle: 0x3a2318 };
 // Sunset: purple top fading to a warm horizon
 const SUNSET_SKY = {
   overworld: [0x6d3b8b, 0xf59e0b],
-  underground: [0x2a1435, 0x9a3412],
+  underground: [0x3a2040, 0xa8492a],
   sky: [0x5b3a8c, 0xfb923c],
-  castle: [0x2b1030, 0x7f1d1d]
+  castle: [0x3a1b3c, 0x8a2a2a]
 };
 
 function seasonalSkyColor(meta, { isSnow, isAutumn, isNight, isRainy, isSunset }) {
@@ -696,25 +877,25 @@ function seasonalSkyColor(meta, { isSnow, isAutumn, isNight, isRainy, isSunset }
 
 export const WORLDS_META = [
   { world: 1, name: 'Meadow Plains', theme: 'overworld', icon: '🌿', color: '#22c55e', skyColor: 0x5c94fc, gravity: 38 },
-  { world: 2, name: 'Crystal Cavern', theme: 'underground', icon: '💎', color: '#38bdf8', skyColor: 0x000000, gravity: 38 },
+  { world: 2, name: 'Crystal Cavern', theme: 'underground', icon: '💎', color: '#38bdf8', skyColor: 0x263554, gravity: 38 },
   { world: 3, name: 'Sky Canopy', theme: 'sky', icon: '☁️', color: '#f59e0b', skyColor: 0x5c94fc, gravity: 34 },
-  { world: 4, name: "Bowser's Fortress", theme: 'castle', icon: '🏰', color: '#ef4444', skyColor: 0x000000, gravity: 38 },
+  { world: 4, name: "Bowser's Fortress", theme: 'castle', icon: '🏰', color: '#ef4444', skyColor: 0x39294a, gravity: 38 },
   { world: 5, name: 'Emerald Hills', theme: 'overworld', icon: '🌳', color: '#10b981', skyColor: 0x4b8cf5, gravity: 38 },
-  { world: 6, name: 'Deep Grotto', theme: 'underground', icon: '🔮', color: '#60a5fa', skyColor: 0x050a18, gravity: 38 },
+  { world: 6, name: 'Deep Grotto', theme: 'underground', icon: '🔮', color: '#60a5fa', skyColor: 0x283757, gravity: 38 },
   { world: 7, name: 'Cloud Kingdom', theme: 'sky', icon: '🌈', color: '#fbbf24', skyColor: 0x6ca4ff, gravity: 33 },
-  { world: 8, name: 'Magma Keep', theme: 'castle', icon: '🌋', color: '#f97316', skyColor: 0x160404, gravity: 38 },
-  { world: 9, name: 'Starlight Ridge', theme: 'sky', icon: '🌟', color: '#fde047', skyColor: 0x1e2952, gravity: 33 },
-  { world: 10, name: 'Iron Citadel', theme: 'castle', icon: '⚔️', color: '#dc2626', skyColor: 0x0a0202, gravity: 38 },
+  { world: 8, name: 'Magma Keep', theme: 'castle', icon: '🌋', color: '#f97316', skyColor: 0x3f2b22, gravity: 38 },
+  { world: 9, name: 'Starlight Ridge', theme: 'sky', icon: '🌟', color: '#fde047', skyColor: 0x3f66bd, gravity: 33 },
+  { world: 10, name: 'Iron Citadel', theme: 'castle', icon: '⚔️', color: '#dc2626', skyColor: 0x392b36, gravity: 38 },
   { world: 11, name: 'Whispering Woods', theme: 'overworld', icon: '🌲', color: '#16a34a', skyColor: 0x4888e0, gravity: 38 },
-  { world: 12, name: 'Azure Abyss', theme: 'underground', icon: '🌀', color: '#0ea5e9', skyColor: 0x020617, gravity: 38 },
+  { world: 12, name: 'Azure Abyss', theme: 'underground', icon: '🌀', color: '#0ea5e9', skyColor: 0x253453, gravity: 38 },
   { world: 13, name: 'Sunburst Peaks', theme: 'sky', icon: '☀️', color: '#f59e0b', skyColor: 0x3b82f6, gravity: 33 },
-  { world: 14, name: 'Obsidian Vault', theme: 'castle', icon: '🔥', color: '#ea580c', skyColor: 0x1a0606, gravity: 38 },
+  { world: 14, name: 'Obsidian Vault', theme: 'castle', icon: '🔥', color: '#ea580c', skyColor: 0x402b26, gravity: 38 },
   { world: 15, name: 'Golden Valley', theme: 'overworld', icon: '🏆', color: '#eab308', skyColor: 0x5c94fc, gravity: 38 },
-  { world: 16, name: 'Phantom Tunnels', theme: 'underground', icon: '👻', color: '#818cf8', skyColor: 0x090b1f, gravity: 38 },
-  { world: 17, name: 'Thunder Clouds', theme: 'sky', icon: '⚡', color: '#fde047', skyColor: 0x334155, gravity: 33 },
-  { world: 18, name: 'Inferno Spire', theme: 'castle', icon: '☄️', color: '#ef4444', skyColor: 0x1f0303, gravity: 38 },
-  { world: 19, name: 'Mythic Horizon', theme: 'sky', icon: '✨', color: '#c084fc', skyColor: 0x1e1b4b, gravity: 32 },
-  { world: 20, name: 'Grand Finale', theme: 'castle', icon: '👑', color: '#facc15', skyColor: 0x0d0208, gravity: 38 }
+  { world: 16, name: 'Phantom Tunnels', theme: 'underground', icon: '👻', color: '#818cf8', skyColor: 0x2b3859, gravity: 38 },
+  { world: 17, name: 'Thunder Clouds', theme: 'sky', icon: '⚡', color: '#fde047', skyColor: 0x6d84a3, gravity: 33 },
+  { world: 18, name: 'Inferno Spire', theme: 'castle', icon: '☄️', color: '#ef4444', skyColor: 0x412b26, gravity: 38 },
+  { world: 19, name: 'Mythic Horizon', theme: 'sky', icon: '✨', color: '#c084fc', skyColor: 0x5b5cb0, gravity: 32 },
+  { world: 20, name: 'Grand Finale', theme: 'castle', icon: '👑', color: '#facc15', skyColor: 0x3b2941, gravity: 38 }
 ];
 
 export const STAGES_PER_WORLD = 15;
@@ -822,6 +1003,8 @@ function createHandcrafted1_1() {
     // Ramp up to the pipe top (ends at the pipe face so you can walk straight on)
     ramps: [{ x1: 40.7, x2: 42.84, y1: 0, y2: 2.4 }],
     vines: [{ x: 29.6, top: 7.0, bottom: 1.4 }],
+    // Upper-road walkway + ladder (the second floor, shown right from 1-1)
+    ladders: [{ x: 90.5, top: 5.9, bottom: -0.05, deckY: 5.0 }],
     secretPipes: [{ x: 72.5, rim: 2.0 }],
     coins: [
       ...coinLine(5.5, 1.3, 3, 1.15),
@@ -831,6 +1014,7 @@ function createHandcrafted1_1() {
       ...coinLine(66.5, 1.3, 4, 1.2),
       ...coinArc(78.2, 2.2, 3, 1.35, 1.4),
       ...coinLine(96, 1.4, 4, 1.2),
+      ...coinLine(90.6, 6.35, 5, 1.35),
       ...coinArc(104.5, 2.4, 3, 1.4, 1.3),
       ...coinLine(118.5, 1.4, 3, 1.2)
     ],
@@ -867,7 +1051,8 @@ function createHandcrafted1_1() {
       { x1: 32.0, x2: 34.2, y: 2.8, tier: 1 },
       { x1: 66.0, x2: 68.8, y: 2.7, tier: 1 },
       { x1: 90.4, x2: 92.9, y: 3.0, tier: 1 },
-      { x1: 111.5, x2: 114.2, y: 3.0, tier: 1 }
+      { x1: 111.5, x2: 114.2, y: 3.0, tier: 1 },
+      { x1: 89.0, x2: 97.0, y: 5.0, tier: 3, walkway: true }
     ]
   };
 
@@ -897,15 +1082,18 @@ function generateLevel(index) {
   const isSky = meta.theme === 'sky';
   const isUnderground = meta.theme === 'underground';
   // Every 5 stages repeat the same variation cycle (unchanged for stages 1-5):
-  // 1 = clear day, 2 = autumn, 3 = snow, 4 = night, 5 = rain + volcano + boss
+  // 1 = clear day, 2 = autumn, 3 = snow, 4 = evening (sunset), 5 = rain + volcano + boss
   const cycle = stageNum % 5;
   const isSnow = cycle === 3;
   const isAutumn = cycle === 2;
-  const isNight = cycle === 4;
+  // Night is kept rare and gentle for young players: only stages 9 and 14 of a
+  // world are night (2 per world). The old stage-4 night slot is now a warm
+  // evening instead.
+  const isNight = cycle === 4 && stageNum !== 4;
   const isRainy = cycle === 0;
   const hasVolcano = cycle === 0;
-  // Later passes of the day slot add new moods without touching stages 1-5
-  const isSunset = stageNum === 6;
+  // Extra moods without touching the base cycle
+  const isSunset = stageNum === 4 || stageNum === 6;
   const isSpring = stageNum === 11;
 
   const groundSegments = [];
@@ -1171,8 +1359,10 @@ function generateLevel(index) {
     waterfalls: [],
     bouncePads: [],
     vines: [],
+    ladders: [],
     ramps: [],
     magicShrooms: [],
+    snowmen: [],
     starCoinSlots: []
   };
 
@@ -1192,9 +1382,11 @@ function generateLevel(index) {
   addHills(lvl, rng);
   addBouncePads(lvl, rng);
   addElevatedPlatforms(lvl, rng);
+  addWalkways(lvl, rng);
   placeSpecialItems(lvl);
   fitEnemyPatrols(lvl);
   addMagicShrooms(lvl, rng);
+  addSnowmen(lvl, rng);
   addVines(lvl, rng);
   addGroundHazards(lvl, rng);
   addHiddenBlocks(lvl, rng);

@@ -70,7 +70,7 @@ Two browser suites, **no framework**: they are plain ES modules that push
 
 | Suite | File | What it covers |
 |---|---|---|
-| Engine | `tests/engine-test.js` (203 assertions) | physics, jump feel, enemies, levels (spawn/patrol legality), items, secret room, HUD values, perf budget |
+| Engine | `tests/engine-test.js` (223 assertions) | physics, jump feel, enemies, levels (spawn/patrol legality), items, ladders/walkways, secret room, HUD values, viewport/context recovery, perf budget |
 | Touch | `tests/touch-test.js` (88 assertions) | pad layout/hit‑testing, multi‑touch, jump latency, viewport lock, HUD cache, pit jump, key sizes |
 | Level integrity | `scripts/check-levels.mjs` | 300 levels: item counts/no overlap, enemy patrol legality, star coins, variation coverage |
 
@@ -245,7 +245,27 @@ thread is free, so **every per‑frame cost is input lag**.
   hills act as walls for walkers.
 * **Length**: 5–11 segments (5 + ⌊difficulty·4⌋ + sometimes 1), middle segments
   18–26, first 24, last 32; handcrafted 1‑1 flag at 122.
-* Re‑run `node scripts/check-levels.mjs` after any generator change.
+* **Variation cycle** (`stageNum % 5`, 15 stages per world): 1 = clear day,
+  2 = autumn, 3 = winter (snow + 3 snowmen), **4 = evening (sunset)**,
+  5 = rain + volcano + boss; plus stage 6 = evening, stage 11 = spring, and
+  **night only on stages 9 and 14** (2 per world, hard cap 3 — night is kept
+  rare for young players).
+* **Brightness rule (player‑facing, do not regress):** most of every world must
+  read as *daytime*. That means no dark palette may be "the theme":
+  rainy skies are light blue‑grey (`RAIN_SKY.overworld 0x9cb8d4`), and the
+  underground / castle / dusky‑sky worlds have lit palettes (`0x263554`…
+  `0x3f2b66`) instead of near‑black `0x000000`. Only stages 9/14 are dark.
+* **Upper‑road walkways** (`addWalkways`): 1‑3 long decks (8.4‑11 tiles) about
+  5 tiles above the road, each with a **ladder** (`level.ladders`, 563 across
+  290/300 levels) and a coin line + star‑coin slot. The deck must not cut a
+  block row (blocks are 1 unit tall: `y..y+1`) or another platform, and the
+  ladder column must be free of pipes/bricks/pads/ramps.
+* **Hills & mountains** (`addHills`): 2‑4 ramps per level (515 hills in 288/300
+  levels, ~1.2‑2.2 tiles tall, up to 8.4 wide) so every level gets at least one
+  jumping hill; the overworld background has a snow‑capped `mountains` parallax
+  layer behind hills/trees.
+* Re‑run `node scripts/check-levels.mjs` after any generator change (it now
+  validates walkways/ladders too).
 
 ---
 
@@ -266,6 +286,24 @@ thread is free, so **every per‑frame cost is input lag**.
 *Magic mushrooms* are also free‑standing pickups (`addMagicShrooms`: 297 across
 254 of 300 stages) and grant a random boon via `_magicBoon()` (star / 1‑UP /
 +10 coins / +5 bullets / full hearts) — always with popup, particles and sound.
+
+**Ladders & walkways** — `level.ladders = [{x, top, bottom, deckY}]` are pushed
+into `this.vines` by `_buildVines` with `ladder: true`, so the **vine climb
+physics is reused** (`_vineAt`, `p.onVine`). Differences: a ladder can be taken
+while standing on the ground, `top = deckY + 0.9` so releasing sideways lands on
+the deck, and the sprite is clipped at `deckY` (no ladder through the floor).
+Sprite: `mats.sprites.ladder` (`createLadderTexture`, tiles vertically).
+
+**Winter snowmen** — every snow stage places exactly 3 collectible snowmen
+(`addSnowmen`, 180 total, always ahead of the spawn point x ≥ 8). Touching one
+gives **+500 score and +1 coin** with an icy burst (`_checkSnowmen`). Placement
+uses three passes (generous → tight margins) so no winter stage ever ships short.
+
+**Music** — each theme has its own melody + bass (`audio.js _startBgmLoop`), with
+night/rain variants. `sound.setMusicEnabled(on)` is a **music‑only** switch
+independent of the master mute: it stops/restarts the BGM loop, is persisted as
+`progress.settings.music`, and is exposed as the HUD 🎵 button + `N` key
+(`callbacks.onToggleMusic`).
 
 **Secret room** — `_buildSecretRoom()` behind the level; entrances are secret
 pipes marked with a bobbing golden key + ↓ arrow, a glow ring and a one‑time
@@ -330,6 +368,9 @@ scripts/screenshot.sh "tests/view.html?level=0&x=41&y=0" /tmp/ramp.png 960,540  
 | Wrong key after URL bar hid | cached rects stale after layout shift | invalidate on `scroll` / `visibilitychange` |
 | Items dropped in late levels | hills took the last free slot | per‑pair item spacing + fallbacks |
 | Arrow keys too small for kids | pad fixed at 216 px | tablet pad `clamp(250px, 34vmin, 330px)` |
+| **Tablet: "the road is gone" until restart** | viewport measured once with `window.innerWidth/Height`, then `setSize()` pinned inline pixel styles; a 0/stale layout box on load (or a dropped WebGL context after backgrounding) left a broken frustum / un‑uploaded ground texture | `_syncViewport()` measures the **canvas box** (never inline styles — `setSize(w,h,false)`), re‑fits on `resize` / `orientationchange` / `visualViewport` / `ResizeObserver` / `visibilitychange` / `pageshow` and on every level load; `webglcontextlost`→`preventDefault` + `webglcontextrestored` → `_refreshGraphics()` (re‑`needsUpdate` every texture) |
+| Pickups clumped after new content | extra hills/walkways changed the rng stream and squeezed the 5 pickups | `placeSpecialItems` final "spread repair" pass pushes the outermost pickups to the extreme free spots |
+| Walkway cut through a brick row | blocks are 1 unit tall (`y..y+1`), only `b.y` was tested | walkway/checker test `b.y + 1 > deckY - 0.45` |
 
 ---
 
@@ -343,6 +384,25 @@ scripts/screenshot.sh "tests/view.html?level=0&x=41&y=0" /tmp/ramp.png 960,540  
 6. Numbers that changed → §5 table updated, gap/jump reach re‑checked.
 7. Bump `package.json` version when the user asks; the menu shows
    `build v<version> · <commit> · <date>`.
+
+---
+
+## 13. Idea assessment (kept for planning)
+
+Evaluated against the current engine; all are *possible*, they differ in risk.
+
+| Idea | Verdict | Effort | Where it would hook in | Risk |
+|---|---|---|---|---|
+| **Bounce Boots** (every landing bounces) | ✅ **Recommended next** | S (~60 lines) | new power‑up kind in `_spawnPowerUp`/`_magicBoon`, landing branch in `_updatePlayerPhysics` (`if (hasBoots) p.vy = 9.4`), HUD timer | Low — it's a buff, no new systems |
+| **One‑screen shrines** (20 s, fixed star) | ✅ Recommended | M (~200 lines) | reuse the secret‑room builder + `player.inSecret` camera clamp; add a countdown and a star reward | Low‑medium; rooms are isolated |
+| **Enemy taming** (stomp ×3 → follower platform) | ✅ Possible | M (~150 lines) | per‑enemy `tameCount`, follow AI in `_updateEnemies`, reuse moving‑platform landing code | Medium — AI/camera edge cases |
+| **Weather: wind pushes flight** | ✅ **Already in** | — | `windStrength` + wind streaks in sky levels (`_updatePlayerPhysics` air push) | — |
+| **Weather: rain floods the bottom third** | ⚠️ Possible but risky | M | raise `waterZones[].yTop` over time; `inWater` swim + drown rules already exist | Medium‑high — unfair deaths for kids; prefer cosmetic puddles + slick traction (already 0.82) |
+| **Shrink Bell** (half size, 1‑hit death, cracks) | ⚠️ Needs level support | M | `player.height/halfW` + sprite scale, hearts override | Medium — “slip into cracks” needs 1‑tile gaps the generator doesn’t make yet |
+| **Reverse level** (mirrored replay) | ⚠️ Bigger sprint | L (~250 lines) | mirror every array in `generateLevel` (segments, pipes, blocks, platforms, ramps, items, enemies, flag) before post‑passes; render/camera flip | Medium‑high — handcrafted 1‑1 and camera limits need care |
+| **Coin economy pressure** (coins decay if idle) | ❌ Not for this audience | S | a timer in `_step` | High — punishes exploring (eggs, chests, secret rooms); prefer the existing positive **time bonus** |
+| **Magnet Hands** (move loose blocks) | ❌ Too invasive now | XL (~400 lines) | drag/place system + `_indexSolids()` rebuild + crush safety | High — physics + solvability guarantees |
+
 
 
 

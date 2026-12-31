@@ -305,6 +305,12 @@ body,
   transform: translateY(-2px);
 }
 
+/* Dimmed state for toggles that are switched off (e.g. level music) */
+.icon-btn.off {
+  opacity: 0.45;
+  filter: grayscale(0.6);
+}
+
 .icon-btn:active {
   transform: scale(0.94);
 }

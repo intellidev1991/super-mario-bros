@@ -32,6 +32,7 @@ let returnOverlayFromRoadmap = 'title';
 let toastTimer = null;
 
 sound.setMuted(!!progress.muted);
+sound.setMusicEnabled(progress.settings?.music !== false);
 
 // Pinch / double-tap zoom would scale the canvas on phones & tablets: lock the viewport.
 lockViewport();
@@ -76,6 +77,7 @@ const btnContinue = document.getElementById('btn-continue');
 const btnStart = document.getElementById('btn-start');
 const btnResetSave = document.getElementById('btn-reset-save');
 const btnMute = document.getElementById('btn-mute');
+const btnMusic = document.getElementById('btn-music');
 
 // Non-desktop devices (tablet / phone) get the arrow-pad overlay instead of key hints.
 // `?touch=1` forces it on (handy for testing on a desktop).
@@ -117,6 +119,27 @@ function setGameplayChrome(visible) {
 
 function updateMuteIcon() {
   btnMute.textContent = sound.muted ? '🔇' : '🔊';
+}
+
+function updateMusicIcon() {
+  if (!btnMusic) return;
+  btnMusic.textContent = sound.musicEnabled ? '🎵' : '🔇';
+  btnMusic.classList.toggle('off', sound.musicEnabled === false);
+  btnMusic.setAttribute('aria-pressed', sound.musicEnabled ? 'true' : 'false');
+}
+
+/** Music-only toggle (sound effects keep playing). Saved with the profile. */
+function toggleMusic() {
+  const on = sound.toggleMusic();
+  progress = saveProgress({
+    ...progress,
+    settings: { ...(progress.settings || {}), music: on }
+  });
+  updateMusicIcon();
+  if (on && engine.state === 'playing') {
+    sound.startBGM(LEVELS[currentLevelIndex].theme, engine.bgmVariant());
+  }
+  showToast(on ? 'Level music on' : 'Level music off');
 }
 
 /** Build stamp in the main-menu footer (injected by Vite at build time). */
@@ -381,6 +404,7 @@ const engine = new MarioEngine(canvas, {
     if (!muted && engine.state === 'playing') sound.startBGM(LEVELS[currentLevelIndex].theme, engine.bgmVariant());
     showToast(muted ? 'Audio muted' : 'Audio enabled');
   },
+  onToggleMusic: () => toggleMusic(),
   onLevelComplete: ({ level, score, coins, bullets, stars, timeBonus, isBig }) => {
     const result = recordLevelCompletion(progress, {
       levelIndex: currentLevelIndex,
@@ -431,6 +455,7 @@ engine.loadLevel(LEVELS[currentLevelIndex]);
 engine.setState('menu');
 updateTitleUI();
 updateMuteIcon();
+updateMusicIcon();
 showBuildVersion();
 
 // Deep links (handy for testing and for jumping straight into a stage):
@@ -507,6 +532,7 @@ btnMute.addEventListener('click', () => {
   updateMuteIcon();
   if (!muted && engine.state === 'playing') sound.startBGM(LEVELS[currentLevelIndex].theme, engine.bgmVariant());
 });
+if (btnMusic) btnMusic.addEventListener('click', () => toggleMusic());
 document.getElementById('btn-roadmap-hud').addEventListener('click', () => {
   sound.playSelect();
   engine.setState('paused');

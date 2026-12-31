@@ -178,13 +178,18 @@ export class MarioEngine {
     // game: capping the ratio keeps frames short, and short frames are what keeps
     // touch input responsive (a slow frame delays every pending tap).
     const coarse = typeof window.matchMedia === 'function' && !!window.matchMedia('(pointer: coarse)').matches;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2));
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this._pixelRatioCap = coarse ? 1.5 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this._pixelRatioCap));
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
 
     this.scene = new THREE.Scene();
 
     // Pure 2D Orthographic camera showing classic NES-proportioned tiles
     this.viewHeight = 14.2;
+    // Measured viewport (canvas box when available) — never trust a 0/NaN layout
+    this.viewW = Math.max(1, this.canvas.clientWidth || window.innerWidth || 960);
+    this.viewH = Math.max(1, this.canvas.clientHeight || window.innerHeight || 540);
+    this._contextLost = false;
     this.camera = this._createOrthoCamera();
 
     this.mats = createMaterialLibrary();
@@ -277,6 +282,7 @@ export class MarioEngine {
     this.starCoinsList = [];
     this.enemies = [];
     this.mushrooms = [];
+    this.snowmen = [];
     this.hazards = [];
     this.checkpoints = [];
     this.particles = [];
@@ -337,7 +343,7 @@ export class MarioEngine {
   }
 
   _createOrthoCamera() {
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = this.viewW / this.viewH;
     const halfH = this.viewHeight / 2;
     const halfW = halfH * aspect;
     const cam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.1, 100);
@@ -346,7 +352,7 @@ export class MarioEngine {
   }
 
   _updateOrthoFrustum() {
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = this.viewW / this.viewH;
     const halfH = this.viewHeight / 2;
     const halfW = halfH * aspect;
     this.camera.left = -halfW;
@@ -356,12 +362,95 @@ export class MarioEngine {
     this.camera.updateProjectionMatrix();
   }
 
+  /**
+   * Re-measures the canvas and re-fits the renderer + camera frustum.
+   * Tablets report a stale or zero layout viewport right after load (and again
+   * whenever browser chrome, rotation or the on-screen keyboard changes the
+   * page box). The old code trusted `window.innerWidth/Height` once and pinned
+   * the canvas with inline pixel sizes, so a bad first measurement left the
+   * camera with a broken aspect ratio — the world (road included) rendered
+   * outside the view until the whole app was restarted.
+   */
+  _syncViewport() {
+    const c = this.canvas;
+    const w = Math.floor(c.clientWidth || window.innerWidth || 0);
+    const h = Math.floor(c.clientHeight || window.innerHeight || 0);
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 2 || h < 2) return false;
+    const dpr = Math.min(window.devicePixelRatio || 1, this._pixelRatioCap || 2);
+    if (this.renderer.getPixelRatio() !== dpr) this.renderer.setPixelRatio(dpr);
+    const size = this.renderer.getSize(new THREE.Vector2());
+    if (size.x !== w || size.y !== h) this.renderer.setSize(w, h, false);
+    this.viewW = w;
+    this.viewH = h;
+    this._updateOrthoFrustum();
+    return true;
+  }
+
+  /**
+   * Re-uploads every GPU texture. iOS/Android drop the WebGL context when the
+   * tab is backgrounded or memory is tight; without this the level still
+   * simulates but its textures (ground first) stay blank until a reload.
+   */
+  _refreshGraphics() {
+    let refreshed = 0;
+    for (const asset of this._sharedAssets) {
+      if (asset && asset.isTexture) {
+        asset.needsUpdate = true;
+        refreshed++;
+      }
+    }
+    if (this.levelGroup) {
+      this.levelGroup.traverse((o) => {
+        const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+        for (const m of mats) {
+          for (const key of ['map', 'alphaMap']) {
+            if (m[key] && m[key].isTexture) {
+              m[key].needsUpdate = true;
+              refreshed++;
+            }
+          }
+        }
+        if (o.isInstancedMesh && o.instanceMatrix) o.instanceMatrix.needsUpdate = true;
+      });
+    }
+    return refreshed;
+  }
+
   _bindEvents() {
-    this._onResize = () => {
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
-      this._updateOrthoFrustum();
-    };
+    this._onResize = () => this._syncViewport();
     window.addEventListener('resize', this._onResize);
+    window.addEventListener('orientationchange', this._onResize);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', this._onResize);
+    window.addEventListener('pageshow', this._onResize);
+    // Layout settles late on tablets: watch the canvas box itself
+    if (typeof ResizeObserver === 'function') {
+      this._resizeObserver = new ResizeObserver(() => this._onResize());
+      this._resizeObserver.observe(this.canvas);
+    }
+    // Coming back from a background tab: refresh size and, if the GPU context
+    // was dropped while hidden, re-upload the textures immediately.
+    this._onVisibility = () => {
+      if (document.hidden) return;
+      this._syncViewport();
+      if (this._contextLost || (this.renderer.getContext() && this.renderer.getContext().isContextLost())) {
+        this._refreshGraphics();
+      }
+      this.lastFrame = performance.now();
+      this.accumulator = 0;
+    };
+    document.addEventListener('visibilitychange', this._onVisibility);
+    this._onContextLost = (e) => {
+      e.preventDefault(); // allow the browser to restore the context
+      this._contextLost = true;
+    };
+    this._onContextRestored = () => {
+      this._contextLost = false;
+      this._syncViewport();
+      this._refreshGraphics();
+    };
+    this.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+    this.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
+    this._syncViewport();
 
     this._onKeyDown = (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
@@ -388,6 +477,9 @@ export class MarioEngine {
       }
       if (e.code === 'KeyR' && (this.state === 'playing' || this.state === 'paused')) {
         if (this.callbacks.onRestart) this.callbacks.onRestart();
+      }
+      if (e.code === 'KeyN') {
+        if (this.callbacks.onToggleMusic) this.callbacks.onToggleMusic();
       }
       if (e.code === 'KeyM') {
         if (this.callbacks.onToggleMute) this.callbacks.onToggleMute();
@@ -671,6 +763,7 @@ export class MarioEngine {
     this.starCoinsList = [];
     this.enemies = [];
     this.mushrooms = [];
+    this.snowmen = [];
     this.hazards = [];
     this.checkpoints = [];
     this.particles = [];
@@ -739,7 +832,7 @@ export class MarioEngine {
     // Scenery tint combines time of day, weather and season without touching gameplay layers
     let sceneryTint = 0xffffff;
     if (isNight) sceneryTint = multiplyTint(sceneryTint, 0x8e9ecf);
-    if (isRain) sceneryTint = multiplyTint(sceneryTint, 0xa4b8c8);
+    if (isRain) sceneryTint = multiplyTint(sceneryTint, 0xc9d8e6);
     if (level.season === 'autumn') sceneryTint = multiplyTint(sceneryTint, 0xffc98a);
     else if (level.season === 'snow') sceneryTint = multiplyTint(sceneryTint, 0xdcf0ff);
     this.sceneryTint = sceneryTint;
@@ -1098,6 +1191,14 @@ export class MarioEngine {
       });
     }
 
+    // Winter snowmen (collectible, snow stages only)
+    for (const sn of level.snowmen || []) {
+      const mesh = createSpritePlane(1.0, 1.0, this.mats.sprites.snowman);
+      mesh.position.set(sn.x, (sn.y || 0) + 0.5, 0.4);
+      this.levelGroup.add(mesh);
+      this.snowmen.push({ x: sn.x, y: sn.y || 0, collected: false, mesh, phase: sn.x * 0.9 });
+    }
+
     // Volcano Fire Bullet vents (stage 5 of every world!)
     for (const v of level.volcanoes || []) {
       const vent = new THREE.Mesh(
@@ -1395,6 +1496,9 @@ export class MarioEngine {
     this._indexSolids();
 
     this._resetPlayerAtSpawn(keepBig);
+    // A level build is the safest moment to re-fit the viewport (tablets may
+    // have resized the page while the menu was open).
+    this._syncViewport();
     this._emitHUD();
   }
 
@@ -1625,7 +1729,8 @@ export class MarioEngine {
     const sets = {
       overworld: [
         { kind: 'hills', y: 1.5, factor: 0.32, opacity: 0.5 },
-        { kind: 'trees', y: 1.1, factor: 0.58, opacity: 0.7 }
+        { kind: 'trees', y: 1.1, factor: 0.58, opacity: 0.7 },
+        { kind: 'mountains', y: 1.5, factor: 0.2, opacity: 0.5 }
       ],
       sky: [
         { kind: 'clouds', y: 8.4, factor: 0.3, opacity: 0.45 },
@@ -1924,8 +2029,8 @@ export class MarioEngine {
     if (!this.callbacks.onPopup) return;
     const v = new THREE.Vector3(worldX, worldY, 0);
     v.project(this.camera);
-    const sx = (v.x * 0.5 + 0.5) * window.innerWidth;
-    const sy = (-v.y * 0.5 + 0.5) * window.innerHeight;
+    const sx = (v.x * 0.5 + 0.5) * this.viewW;
+    const sy = (-v.y * 0.5 + 0.5) * this.viewH;
     this.callbacks.onPopup(sx, sy, text, color);
   }
 
@@ -2358,6 +2463,7 @@ export class MarioEngine {
     this._updateMushrooms(dt);
     this._updateEnemies(dt);
     this._checkCollectibles();
+    this._checkSnowmen();
     this._checkCheckpoints();
     this._checkHazards();
     this._checkFlagpole();
@@ -2382,7 +2488,12 @@ export class MarioEngine {
       const nearVine = this._vineAt(p.x, p.y, p.height);
       if (p.onVine) {
         if (nearVine === null) p.onVine = null;
-      } else if (nearVine && (this.keys.jump || this.keys.down) && p.grounded === false && this.jumpHoldTimer <= 0) {
+      } else if (
+        nearVine &&
+        (this.keys.jump || this.keys.down) &&
+        (p.grounded === false || nearVine.ladder) && // ladders can be taken from the ground
+        this.jumpHoldTimer <= 0
+      ) {
         p.onVine = nearVine;
         p.vx = 0;
         p.vy = 0;
@@ -3264,7 +3375,7 @@ export class MarioEngine {
     }
   }
 
-  /** Hanging vines that can be climbed. */
+  /** Hanging vines and ladders — both are climbable "upper road" accesses. */
   _buildVines(level) {
     for (const v of level.vines || []) {
       const h = Math.max(1, v.top - v.bottom);
@@ -3279,6 +3390,24 @@ export class MarioEngine {
       mesh.position.set(v.x, v.bottom + h / 2, -0.1);
       this.levelGroup.add(mesh);
       this.vines.push({ x: v.x, top: v.top, bottom: v.bottom, mesh });
+    }
+    // Wooden ladders leading from the road up to the raised walkways
+    for (const ld of level.ladders || []) {
+      // The climb range reaches just past the deck so Mario can step off onto
+      // it, but the sprite itself stops at the deck (no ladder through the floor).
+      const visTop = ld.deckY != null ? Math.min(ld.top, ld.deckY + 0.05) : ld.top;
+      const h = Math.max(1, visTop - ld.bottom);
+      const tex = this.mats.sprites.ladder.clone();
+      tex.needsUpdate = true;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(1, Math.max(1, h / 1.05));
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.62, h),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+      );
+      mesh.position.set(ld.x, ld.bottom + h / 2, -0.06);
+      this.levelGroup.add(mesh);
+      this.vines.push({ x: ld.x, top: ld.top, bottom: ld.bottom, ladder: true, mesh });
     }
   }
 
@@ -3645,6 +3774,27 @@ export class MarioEngine {
     }
   }
 
+  /** Winter snowman pickups: touch one for a snowy bonus. */
+  _checkSnowmen() {
+    if (!this.snowmen.length) return;
+    const p = this.player;
+    for (const s of this.snowmen) {
+      if (s.collected) continue;
+      s.mesh.position.y = s.y + 0.5 + Math.sin(this.elapsed * 2.2 + s.phase) * 0.07;
+      if (Math.abs(p.x - s.x) < 0.8 && p.y < s.y + 1.15 && p.y + p.height > s.y) {
+        s.collected = true;
+        this.levelGroup.remove(s.mesh);
+        this.score += 500;
+        this.coins += 1;
+        sound.playStarCoin();
+        this._spawnParticles(s.x, s.y + 0.7, 0xe2e8f0, 12, 6.5);
+        this._spawnParticles(s.x, s.y + 0.7, 0x93c5fd, 8, 5.5);
+        this._spawnPopup(s.x, s.y + 1.4, '⛄ SNOWMAN +500', '#bae6fd');
+        this._emitHUD();
+      }
+    }
+  }
+
   _checkCollectibles() {
     const p = this.player;
     const pyCenter = p.y + p.height * 0.5;
@@ -3884,7 +4034,7 @@ export class MarioEngine {
         this.accumulator -= this.fixedDt;
       }
 
-      this.renderer.render(this.scene, this.camera);
+      if (!this._contextLost) this.renderer.render(this.scene, this.camera);
     };
     this.rafId = requestAnimationFrame(tick);
   }
@@ -3892,6 +4042,13 @@ export class MarioEngine {
   dispose() {
     if (this.rafId) cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('orientationchange', this._onResize);
+    if (window.visualViewport) window.visualViewport.removeEventListener('resize', this._onResize);
+    window.removeEventListener('pageshow', this._onResize);
+    document.removeEventListener('visibilitychange', this._onVisibility);
+    if (this._resizeObserver) this._resizeObserver.disconnect();
+    this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
+    this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored);
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
     sound.stopBGM();

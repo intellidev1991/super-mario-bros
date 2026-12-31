@@ -6,6 +6,7 @@ class SoundManager {
     this.ctx = null;
     this.master = null;
     this.muted = false;
+    this.musicEnabled = true;
     this.bgmTimer = null;
     this.bgmStep = 0;
     this.bgmTheme = 'overworld';
@@ -19,7 +20,7 @@ class SoundManager {
   _installAutoUnlock() {
     const unlock = () => {
       this.ensureContext(true);
-      if (this.unlocked && this.bgmPlaying && !this.muted && this.bgmTimer === null) {
+      if (this.unlocked && this.bgmPlaying && !this.muted && this.musicEnabled && this.bgmTimer === null) {
         this._startBgmLoop();
       }
     };
@@ -71,10 +72,26 @@ class SoundManager {
     }
     if (this.muted) {
       this._clearBgmTimer();
-    } else if (this.bgmPlaying) {
+    } else if (this.bgmPlaying && this.musicEnabled) {
       this.ensureContext(true);
       this._startBgmLoop();
     }
+  }
+
+  /** Music-only switch: sound effects keep working while the BGM is off. */
+  setMusicEnabled(on) {
+    this.musicEnabled = !!on;
+    if (this.musicEnabled === false) {
+      this._clearBgmTimer();
+    } else if (this.bgmPlaying && !this.muted) {
+      this.ensureContext(true);
+      this._startBgmLoop();
+    }
+  }
+
+  toggleMusic() {
+    this.setMusicEnabled(!this.musicEnabled);
+    return this.musicEnabled;
   }
 
   toggleMute() {
@@ -267,7 +284,7 @@ class SoundManager {
     }
 
     this.bgmTimer = window.setInterval(() => {
-      if (this.muted || !this.bgmPlaying) return;
+      if (this.muted || !this.bgmPlaying || !this.musicEnabled) return;
       const step = this.bgmStep;
       const note = seq[step % seq.length];
       const bNote = bass[step % bass.length];
@@ -286,7 +303,7 @@ class SoundManager {
     this.bgmVariant = variant;
     this.bgmPlaying = true;
     this.bgmStep = 0;
-    if (this.muted) return;
+    if (this.muted || !this.musicEnabled) return;
     this.ensureContext();
     this._startBgmLoop();
   }

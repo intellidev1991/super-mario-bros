@@ -798,6 +798,28 @@ const CAT_GRID = [
 ];
 const CAT_PALETTE = { K: '#000000', O: '#f97316', W: '#ffffff' };
 
+// Winter snowman pickup (hat, carrot nose, coal buttons)
+const SNOWMAN_GRID = [
+  '................',
+  '.....KKKKK......',
+  '....KKKKKKK.....',
+  '.....KWWWK......',
+  '....KWWWWWK.....',
+  '....KWKWKWK.....',
+  '....KWRRWWK.....',
+  '.....KWWWK......',
+  '....KWWWWWK.....',
+  '...KWWWWWWWK....',
+  '...KWWKWWKWK....',
+  '...KWWWWWWWK....',
+  '..KWWWWWWWWWK...',
+  '..KWWBWWBWWWK...',
+  '...KKKKKKKKK....',
+  '................'
+];
+const SNOWMAN_PALETTE = { K: '#0f172a', W: '#f8fafc', R: '#f97316', B: '#1d4ed8' };
+
+
 // Magic mushroom: same silhouette as the classic power-up, recoloured arcane
 const MAGIC_MUSHROOM_GRID = MUSHROOM_GRID;
 const MAGIC_PALETTE = { K: '#000000', R: '#7c3aed', W: '#fde047', S: '#e9d5ff' };
@@ -1208,7 +1230,7 @@ export const SPRITE_BOUNDS = {
 
 /**
  * Tileable pixel silhouette used for parallax background layers.
- * Kinds: hills | trees | clouds | islands | cave | castle
+ * Kinds: mountains | hills | trees | clouds | islands | cave | castle
  */
 export function createParallaxTexture(kind = 'hills') {
   const W = 128;
@@ -1216,6 +1238,7 @@ export function createParallaxTexture(kind = 'hills') {
   const c = pixelCanvas(W, H);
   const ctx = c.getContext('2d');
   const colors = {
+    mountains: '#5b7ea3',
     hills: '#2f6b46',
     trees: '#1b4332',
     clouds: '#ffffff',
@@ -1225,7 +1248,29 @@ export function createParallaxTexture(kind = 'hills') {
   };
   ctx.fillStyle = colors[kind] || colors.hills;
 
-  if (kind === 'hills' || kind === 'islands') {
+  if (kind === 'mountains') {
+    // Two big snow-capped peaks + a low foothill ridge (tiles every 128px)
+    const peaks = [
+      { cx: 32, base: 34, tall: 34 },
+      { cx: 96, base: 32, tall: 26 }
+    ];
+    for (const pk of peaks) {
+      for (let i = 0; i < pk.tall; i++) {
+        const w = Math.round(((i + 1) / pk.tall) * pk.base);
+        ctx.fillRect(pk.cx - w, H - pk.tall + i, w * 2, 1);
+      }
+      // Snow cap: the top third in white
+      ctx.fillStyle = '#dbeafe';
+      const capTop = 0;
+      const capH = Math.round(pk.tall * 0.32);
+      for (let i = capTop; i < capH; i++) {
+        const w = Math.round(((i + 1) / pk.tall) * pk.base * 0.42);
+        ctx.fillRect(pk.cx - w, H - pk.tall + i, w * 2, 1);
+      }
+      ctx.fillStyle = colors.mountains;
+    }
+    ctx.fillRect(0, H - 4, W, 4);
+  } else if (kind === 'hills' || kind === 'islands') {
     for (let x = 0; x < W; x += 4) {
       const t = x / W;
       const h = 14 + Math.sin(t * Math.PI * 2) * 8 + Math.sin(t * Math.PI * 6) * 3;
@@ -1474,6 +1519,35 @@ function createVineTexture() {
 
 const BOUNCE_PALETTE = { K: '#1e1b4b', R: '#7c3aed', W: '#fde68a', S: '#fbbf24' };
 
+/** Seamless wooden ladder (tiles vertically) — the climbable "upper road" access. */
+function createLadderTexture() {
+  const c = pixelCanvas(8, 16);
+  const ctx = c.getContext('2d');
+  // Rails
+  ctx.fillStyle = '#7c3f13';
+  ctx.fillRect(0, 0, 2, 16);
+  ctx.fillRect(6, 0, 2, 16);
+  ctx.fillStyle = '#c98f4a';
+  ctx.fillRect(0, 0, 1, 16);
+  ctx.fillRect(6, 0, 1, 16);
+  // Rungs every 8 px so two rungs tile per sprite
+  ctx.fillStyle = '#e0b070';
+  ctx.fillRect(0, 2, 8, 2);
+  ctx.fillRect(0, 10, 8, 2);
+  ctx.fillStyle = '#8a5a22';
+  ctx.fillRect(1, 4, 6, 1);
+  ctx.fillRect(1, 12, 6, 1);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 // --- BANANA TREE (tropical decoration) ---
 const BANANA_TREE_GRID = [
   '..L..GGGGGG..L..',
@@ -1599,6 +1673,7 @@ export function createMaterialLibrary() {
       snake: spriteToTexture(SNAKE_GRID, SNAKE_PALETTE, 4),
       pigeon: spriteToTexture(PIGEON_GRID, PIGEON_PALETTE, 4),
       cat: spriteToTexture(CAT_GRID, CAT_PALETTE, 4),
+      snowman: spriteToTexture(SNOWMAN_GRID, SNOWMAN_PALETTE, 4),
       magicMushroom: spriteToTexture(MAGIC_MUSHROOM_GRID, MAGIC_PALETTE, 4),
       chestClosed: spriteToTexture(CHEST_CLOSED, CHEST_PALETTE, 4),
       chestOpen: spriteToTexture(CHEST_OPEN, CHEST_PALETTE, 4),
@@ -1621,6 +1696,7 @@ export function createMaterialLibrary() {
       waterfall: createWaterfallTexture(),
       bouncePad: spriteToTexture(MUSHROOM_GRID, BOUNCE_PALETTE, 4),
       vine: createVineTexture(),
+      ladder: createLadderTexture(),
       bananaTree: spriteToTexture(BANANA_TREE_GRID, BANANA_PALETTE, 4),
       secretKey: createSecretKeyTexture(),
       cactus: spriteToTexture(CACTUS_GRID, CACTUS_PALETTE, 4),
